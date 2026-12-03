@@ -524,19 +524,19 @@ function TesterInner() {
       </main>
 
       {/* Footer */}
-      <footer className="site-footer flex flex-wrap items-center gap-2.5 border-0 border-t border-solid border-sand bg-white px-6 py-2.5 max-md:px-4">
+      <footer className="site-footer relative flex flex-wrap items-center gap-2.5 max-md:flex-nowrap border-0 border-t border-solid border-sand bg-white px-6 py-2.5 max-md:px-4">
         {view === "scroll" && (
           <div className="footer-nav flex gap-1">
             <Button className="footer-nav-prev" icon={<LeftOutlined />} onClick={() => scrollBy(-1)} aria-label="Scroll left" />
             <Button className="footer-nav-next" icon={<RightOutlined />} onClick={() => scrollBy(1)} aria-label="Scroll right" />
           </div>
         )}
-        <span className="footer-status text-sm text-muted"><b className="text-ink">{devices.length} devices</b>{partial && <> <span className="footer-partial">of {allDevices.length} · <button type="button" className="footer-show-all cursor-pointer border-0 bg-transparent p-0 text-sm font-semibold text-coral underline" onClick={showAll}>show all</button></span></>}<span className="footer-status-detail max-md:hidden"> · {size === "true" ? "same scale" : "same height"} · {view === "grid" ? "grid" : "scroll"}{rot ? ` · ${turnLabel.toLowerCase()}` : ""}</span>
-          {url && devices.length > 0 && !revealed && <span className="footer-loading text-coral"> · loading {readyCount}/{devices.length}</span>}</span>
-        <span className="flex-1" />
-        <Button className="footer-toggle md:hidden" size="small" icon={<SettingOutlined />} aria-expanded={footerOpen} aria-controls="footer-actions"
+        <span className="footer-status text-sm text-muted max-md:min-w-0 max-md:flex-1 max-md:truncate max-md:whitespace-nowrap max-md:text-[13px]"><b className="text-ink">{devices.length}<span className={partial ? "max-md:hidden" : ""}> devices</span></b>{partial && <> <span className="footer-partial">of {allDevices.length} · <button type="button" className="footer-show-all cursor-pointer border-0 bg-transparent p-0 text-sm font-semibold text-coral underline" onClick={showAll}>show all</button></span></>}<span className="footer-status-detail max-md:hidden"> · {size === "true" ? "same scale" : "same height"} · {view === "grid" ? "grid" : "scroll"}{rot ? ` · ${turnLabel.toLowerCase()}` : ""}</span>
+          {url && devices.length > 0 && !revealed && <span className="footer-loading text-coral max-md:hidden"> · loading {readyCount}/{devices.length}</span>}</span>
+        <span className="flex-1 max-md:hidden" />
+        <Button className="footer-toggle ml-auto shrink-0 md:hidden" size="small" icon={<SettingOutlined />} aria-expanded={footerOpen} aria-controls="footer-actions"
           onClick={() => setFooterOpen((o) => !o)}>{footerOpen ? "Hide" : "Options"} <DownOutlined className={`text-[10px] transition-transform ${footerOpen ? "" : "rotate-180"}`} /></Button>
-        <div id="footer-actions" className={`footer-actions flex flex-wrap items-center gap-2${footerOpen ? " footer-actions--open" : " max-md:hidden"}`}>
+        <div id="footer-actions" className={`footer-actions flex flex-wrap items-center gap-2 max-md:absolute max-md:inset-x-0 max-md:bottom-full max-md:z-30 max-md:max-h-[60vh] max-md:overflow-y-auto max-md:border-0 max-md:border-t max-md:border-solid max-md:border-sand max-md:bg-white max-md:px-4 max-md:py-3 max-md:shadow-[0_-8px_24px_rgba(0,0,0,0.12)]${footerOpen ? " footer-actions--open" : " max-md:hidden"}`}>
           <div className="layout-controls layout-controls--footer flex basis-full flex-wrap items-center gap-2 md:hidden">{layoutControls}</div>
           <Tooltip title={scrolling ? "Each page scrolls inside its frame. Turn off to see only the first screen." : "Only the first screen is shown. Turn on to scroll inside each page."}>
             <label className={`footer-option footer-option--page-scroll${scrolling ? " footer-option--on" : ""}`}>

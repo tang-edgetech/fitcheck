@@ -1,2 +1,2 @@
-Built 2026-12-03T04:12:48.309Z
+Built 2026-12-03T04:53:29.259Z
 NEXT_PUBLIC_API_URL=https://fitcheck-api.smartsitecp.com
