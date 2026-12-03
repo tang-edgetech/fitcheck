@@ -28,5 +28,8 @@ export interface AuditLog {
   target_id: string | null; target_label: string | null; method: string | null; path: string | null; http_status: number | null;
   ip: string | null; user_agent: string | null; meta: Record<string, unknown> | null;
 }
-export interface SystemLog { id: number; created_at: string; level: string; channel: string | null; message: string; context: Record<string, unknown> | null; url: string | null; ip: string | null; user_id: number | null }
+export interface SystemLog {
+  id: number; created_at: string; level: string; channel: string | null; message: string; context: Record<string, unknown> | null; url: string | null; ip: string | null; user_id: number | null;
+  remark: string | null; remark_by: number | null; remark_at: string | null; remark_username: string | null;
+}
 export interface Paged<T> { data: T[]; total: number; page: number; per_page: number }

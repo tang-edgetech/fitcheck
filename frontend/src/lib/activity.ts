@@ -97,6 +97,19 @@ const PHRASES: Record<string, Phrase> = {
   "screenviews.bulk_delete": { label: "Deleted screen views", done: (t) => `deleted ${t}`, tried: (t) => `delete ${t}` },
   "screenviews.import": { label: "Added devices from the library", done: (t) => `added ${t || "devices"} from the library`, tried: () => "add devices from the library" },
   "screenviews.bulk": { label: "Changed several screen views", done: () => "changed several screen views", tried: () => "change several screen views" },
+  "devices.export": { label: "Exported devices and menu groups", done: (t) => `exported ${t || "devices and menu groups"}`, tried: () => "export devices and menu groups" },
+  "devices.import": {
+    label: "Imported devices and menu groups",
+    done: (t, m) => `imported ${t || "devices and menu groups"}${m?.mode === "replace" ? " (matching the file exactly)" : ""}`,
+    tried: () => "import devices and menu groups",
+  },
+  "systemlogs.export": {
+    label: "Exported the system log",
+    done: (t, m) => `exported ${t || "rows"} of the system log${m?.format ? ` as ${str(m.format).toUpperCase()}` : ""}`,
+    tried: () => "export the system log",
+  },
+  "systemlogs.remark": { label: "Added a system log remark", done: (t, m) => `marked ${t || "entries"} in the system log as “${str(m?.remark)}”`, tried: () => "add a system log remark" },
+  "systemlogs.remark_clear": { label: "Cleared a system log remark", done: (t) => `cleared the remark on ${t || "entries"} in the system log`, tried: () => "clear a system log remark" },
 
   "users.create": { label: "Added a user", done: (t) => `added user ${t}`, tried: (t) => `add user ${t}` },
   "users.update": { label: "Edited a user", done: (t, m) => (renamed(m) ? `renamed user ${renamed(m)}` : toggled(m) === "on" ? `re-enabled user ${t}` : toggled(m) === "off" ? `disabled user ${t}` : `edited user ${t}`), tried: (t) => `edit user ${t}` },

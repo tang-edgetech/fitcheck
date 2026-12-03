@@ -65,6 +65,9 @@ body { margin: 0; }
 .fc-screen iframe { position: absolute; left: 0; top: 0; border: 0; display: block; background: #fff; width: calc(var(--w) * 1px); height: calc(var(--h) * 1px); transform: scale(var(--s)); transform-origin: 0 0; }
 .fc-load { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 12px; background: #fff4ec; color: #7a6a60; font: 600 13px/1.4 var(--font-sans); z-index: 1; transition: opacity .35s; }
 .fc-loaded .fc-load { opacity: 0; pointer-events: none; }
+/* The page itself stays invisible until the set is shown, not only covered: Chrome sometimes draws an embedded page above the cover (seen on square-cornered frames like the iPhone SE) */
+.fc-screen iframe { transition: opacity .35s; }
+.fc-vp:not(.fc-loaded) .fc-screen iframe { opacity: 0; }
 .fc-cut { display: none; position: absolute; z-index: 2; pointer-events: none; background: #000; left: 50%; transform: translateX(-50%); }
 .fc-island .fc-cut { display: block; top: calc(11px * var(--s)); width: calc(125px * var(--s)); height: calc(36px * var(--s)); border-radius: 999px; }
 .fc-notch .fc-cut { display: block; top: 0; width: calc(160px * var(--s)); height: calc(32px * var(--s)); border-radius: 0 0 calc(18px * var(--s)) calc(18px * var(--s)); }
@@ -81,7 +84,7 @@ body { margin: 0; }
 .fc-home.fc-rot .fc-homebtn { bottom: auto; top: 50%; left: auto; right: calc(8px * var(--k)); transform: translateY(-50%); }
 .fc-stand { display: none; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); width: 28%; height: calc(30px * var(--k)); background: linear-gradient(var(--fc-edge), var(--fc-frame)); clip-path: polygon(38% 0, 62% 0, 100% 100%, 0 100%); }
 .fc-tv .fc-stand { display: block; }
-@media (prefers-reduced-motion: reduce) { .fc-load { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .fc-load, .fc-screen iframe { transition: none; } }
 
 /* ---------- Admin: drag-and-drop ordering (useDragSort) ---------- */
 .sortable-handle { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #8a96a5; cursor: grab; touch-action: none; }

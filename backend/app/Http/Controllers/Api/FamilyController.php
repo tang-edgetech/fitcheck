@@ -97,7 +97,7 @@ class FamilyController extends Controller
             'is_active' => ['sometimes', 'boolean'],
             'is_default' => ['sometimes', 'boolean'],
             'sort_order' => ['sometimes', 'integer', 'between:0,100000'],
-            'screen_view_ids' => ['sometimes', 'array', 'max:200'],
+            'screen_view_ids' => ['sometimes', 'array', 'max:2000'],
             'screen_view_ids.*' => ['integer', 'distinct', 'exists:screen_views,id'],
         ]);
     }

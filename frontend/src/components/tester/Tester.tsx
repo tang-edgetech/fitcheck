@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { App, AutoComplete, Button, Checkbox, ConfigProvider, Input, Modal, Popover, Segmented, Switch, Tooltip } from "antd";
-import { AppstoreOutlined, ColumnWidthOutlined, DownOutlined, LeftOutlined, LinkOutlined, QuestionCircleOutlined, ReloadOutlined, RightOutlined } from "@ant-design/icons";
+import { AppstoreOutlined, ColumnWidthOutlined, DownOutlined, LeftOutlined, LinkOutlined, QuestionCircleOutlined, ReloadOutlined, RightOutlined, SettingOutlined } from "@ant-design/icons";
 import DeviceFrame, { fitScale, hostOf } from "./DeviceFrame";
 import type { Device, PublicFamily } from "@/lib/types";
 import { API_BASE } from "@/lib/api";
@@ -48,6 +48,9 @@ const theme = {
   components: { Segmented: { itemSelectedBg: "#fde6dc", itemSelectedColor: "#e0532b", trackBg: "#fff" } },
 };
 
+/** A group with more devices than this shows the first (newest) ones until more are ticked */
+const SHOW_FIRST = 12;
+
 export default function Tester() {
   return (
     <ConfigProvider theme={theme}>
@@ -76,6 +79,8 @@ function TesterInner() {
   const [deviceView, setDeviceView] = useState(true);
   const [recent, setRecent] = useState<string[]>([]);
   const [helpOpen, setHelpOpen] = useState(false);
+  /** Phones: the footer options fold away so the devices get the room */
+  const [footerOpen, setFooterOpen] = useState(false);
   /** Devices ticked in the active group's checklist; null = all of them */
   const [only, setOnly] = useState<string[] | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -256,11 +261,18 @@ function TesterInner() {
     return families.find((f) => f.id === group) ?? families.find((f) => f.is_default) ?? families[0];
   }, [families, group]);
   const allDevices = useMemo(() => active?.devices ?? [], [active]);
-  const devices = useMemo(() => (only ? allDevices.filter((d) => only.includes(d.id)) : allDevices), [allDevices, only]);
+  // Big groups (a brand with 90 models) would load every site that many times at once: show the newest ones, tick more in the menu
+  const devices = useMemo(() => (only ? allDevices.filter((d) => only.includes(d.id)) : allDevices.slice(0, SHOW_FIRST)), [allDevices, only]);
+  const partial = devices.length < allDevices.length;
   /** Laptops, desktops and TVs are wide already: for them the switch turns them upright (Portrait) */
   const wideGroup = devices.length > 0 && devices.filter((d) => d.w > d.h).length > devices.length / 2;
   const turnLabel = wideGroup ? "Portrait" : "Landscape";
-  const pickDevices = (ids: string[]) => setOnly(ids.length === allDevices.length ? null : allDevices.map((d) => d.id).filter((id) => ids.includes(id)));
+  const pickDevices = (ids: string[]) => {
+    const picked = allDevices.map((d) => d.id).filter((id) => ids.includes(id));
+    const first = allDevices.slice(0, SHOW_FIRST).map((d) => d.id);
+    setOnly(picked.length === first.length && picked.every((id, i) => id === first[i]) ? null : picked);
+  };
+  const showAll = () => setOnly(allDevices.map((d) => d.id));
   const selectGroup = (id: string) => {
     if (id === active?.id) return; // the open tab toggles its device checklist (handled by the Popover)
     setGroup(id); setOnly(null); setPickerOpen(false); setFocus(-1);
@@ -291,10 +303,8 @@ function TesterInner() {
     const rowH = view === "scroll" ? box.h - 70 : Math.min(CARD_H[card], Math.max(260, box.h - 90));
     const maxH = Math.max(...ds.map((x) => x.h + (x.d.shape === "browser" ? 30 : 0)));
     const maxW = Math.max(...ds.map((x) => x.w));
-    // On a phone the header and footer leave little height, so fitting it makes the devices tiny: show them 25% bigger (the row scrolls down a little)
-    const boost = box.w < 736 ? 1.25 : 1;
     return ds.map((x) => {
-      let s = (size === "true" ? Math.min(1, (rowH - 30) / maxH) : fitScale(99999, rowH, x.w, x.h, x.d.shape)) * boost;
+      let s = (size === "true" ? Math.min(1, (rowH - 30) / maxH) : fitScale(99999, rowH, x.w, x.h, x.d.shape));
       if (view === "grid") s = Math.min(s, (box.w - 40) / (size === "true" ? maxW + 30 : x.w + 30)); // never wider than the page
       return Math.max(0.05, s);
     });
@@ -360,6 +370,29 @@ function TesterInner() {
   const fd = focus >= 0 ? devices[focus] : null;
   const fdim = fd ? dims(fd, rot) : null;
 
+  /** Size and view switches: in the toolbar on wider screens, inside the footer options on phones (they take too much room above the devices) */
+  const layoutControls = (
+    <>
+          <span className="control-group control-group--size inline-flex items-center gap-2"><span className="control-label text-[13px] text-muted">Size</span>
+          <Segmented<SizeMode> className="size-control" value={size} onChange={setSize} options={[
+            { value: "true", label: <Tooltip title="Every device at the same scale, so you see real size differences">True scale</Tooltip> },
+            { value: "fill", label: <Tooltip title={view === "grid" ? "Every device the same height" : "Every device as tall as the row"}>Fill height</Tooltip> },
+          ]} /></span>
+          <span className="control-group control-group--view inline-flex items-center gap-2"><span className="control-label text-[13px] text-muted">View</span>
+          <Segmented<View> className="view-control" value={view} onChange={changeView} aria-label="Layout" options={[
+            { value: "scroll", icon: <ColumnWidthOutlined />, label: "Scroll" },
+            { value: "grid", icon: <AppstoreOutlined />, label: "Grid" },
+          ]} /></span>
+          {view === "grid" && (
+            <Segmented<Card> className="card-size-control" value={card} onChange={setCard} aria-label="Card size" options={[
+              { value: "s", label: <Tooltip title="Small cards: more devices per row">S</Tooltip> },
+              { value: "m", label: <Tooltip title="Medium cards">M</Tooltip> },
+              { value: "l", label: <Tooltip title="Large cards: easier to read">L</Tooltip> },
+            ]} />
+          )}
+    </>
+  );
+
   return (
     <div className={`tester-page tester-page--${view} grid h-dvh grid-cols-[minmax(0,1fr)] ${site.banner || (blocked && !deviceView) ? "grid-rows-[auto_auto_auto_auto_minmax(0,1fr)_auto]" : "grid-rows-[auto_auto_auto_minmax(0,1fr)_auto]"} bg-cream font-sans text-ink`}>
       {/* Header */}
@@ -414,9 +447,9 @@ function TesterInner() {
                 <button type="button" onClick={() => selectGroup(f.id)}
                   aria-pressed={on} aria-haspopup={on ? "dialog" : undefined} aria-expanded={on ? pickerOpen : undefined} data-family={f.id}
                   title={on ? "Choose which devices to show" : undefined}
-                  className={`nav-tab${on ? " nav-tab--active" : ""}${on && only ? " nav-tab--filtered" : ""} inline-flex cursor-pointer items-center whitespace-nowrap rounded-full border-0 px-3.5 py-1.5 font-semibold transition-colors ${on ? "bg-ink text-cream" : "bg-transparent text-muted hover:text-ink"}`}>
+                  className={`nav-tab${on ? " nav-tab--active" : ""}${on && partial ? " nav-tab--filtered" : ""} inline-flex cursor-pointer items-center whitespace-nowrap rounded-full border-0 px-3.5 py-1.5 font-semibold transition-colors ${on ? "bg-ink text-cream" : "bg-transparent text-muted hover:text-ink"}`}>
                   <span className="nav-tab-label">{f.name}</span>
-                  <small className="nav-tab-count ml-1.5 font-mono text-[11px] opacity-70">{on && only ? `${devices.length}/${f.devices.length}` : f.devices.length}</small>
+                  <small className="nav-tab-count ml-1.5 font-mono text-[11px] opacity-70">{on && partial ? `${devices.length}/${f.devices.length}` : f.devices.length}</small>
                   {on && <DownOutlined className={`nav-tab-caret ml-1.5 text-[10px] transition-transform ${pickerOpen ? "rotate-180" : ""}`} />}
                 </button>
               );
@@ -433,23 +466,7 @@ function TesterInner() {
             })}
           </ul>
         </nav>
-        <span className="control-label text-[13px] text-muted">Size</span>
-        <Segmented<SizeMode> className="size-control" value={size} onChange={setSize} options={[
-          { value: "true", label: <Tooltip title="Every device at the same scale, so you see real size differences">True scale</Tooltip> },
-          { value: "fill", label: <Tooltip title={view === "grid" ? "Every device the same height" : "Every device as tall as the row"}>Fill height</Tooltip> },
-        ]} />
-        <span className="control-label text-[13px] text-muted">View</span>
-        <Segmented<View> className="view-control" value={view} onChange={changeView} aria-label="Layout" options={[
-          { value: "scroll", icon: <ColumnWidthOutlined />, label: "Scroll" },
-          { value: "grid", icon: <AppstoreOutlined />, label: "Grid" },
-        ]} />
-        {view === "grid" && (
-          <Segmented<Card> className="card-size-control" value={card} onChange={setCard} aria-label="Card size" options={[
-            { value: "s", label: <Tooltip title="Small cards: more devices per row">S</Tooltip> },
-            { value: "m", label: <Tooltip title="Medium cards">M</Tooltip> },
-            { value: "l", label: <Tooltip title="Large cards: easier to read">L</Tooltip> },
-          ]} />
-        )}
+        <div className="layout-controls flex flex-wrap items-center gap-3.5 max-md:hidden">{layoutControls}</div>
       </div>
 
       {/* Load progress: fills as each device finishes, then fades out once all are shown. Always 3px tall, so nothing shifts. */}
@@ -485,7 +502,7 @@ function TesterInner() {
         {families && !allDevices.length && <p className="device-list-message m-auto text-muted">No devices in this group yet. Add some in the admin panel.</p>}
         {families && allDevices.length > 0 && !devices.length && (
           <p className="device-list-message m-auto text-center text-muted">No devices ticked.<br />
-            <Button type="link" className="p-0" onClick={() => setOnly(null)}>Show all {allDevices.length}</Button> or pick some from the {active?.name} menu.</p>
+            <Button type="link" className="p-0" onClick={showAll}>Show all {allDevices.length}</Button> or pick some from the {active?.name} menu.</p>
         )}
         {devices.map((d, i) => {
           const r = dims(d, rot);
@@ -514,10 +531,13 @@ function TesterInner() {
             <Button className="footer-nav-next" icon={<RightOutlined />} onClick={() => scrollBy(1)} aria-label="Scroll right" />
           </div>
         )}
-        <span className="footer-status text-sm text-muted"><b className="text-ink">{devices.length} devices</b> · {size === "true" ? "same scale" : "same height"} · {view === "grid" ? "grid" : "scroll"}{rot ? ` · ${turnLabel.toLowerCase()}` : ""}
+        <span className="footer-status text-sm text-muted"><b className="text-ink">{devices.length} devices</b>{partial && <> <span className="footer-partial">of {allDevices.length} · <button type="button" className="footer-show-all cursor-pointer border-0 bg-transparent p-0 text-sm font-semibold text-coral underline" onClick={showAll}>show all</button></span></>}<span className="footer-status-detail max-md:hidden"> · {size === "true" ? "same scale" : "same height"} · {view === "grid" ? "grid" : "scroll"}{rot ? ` · ${turnLabel.toLowerCase()}` : ""}</span>
           {url && devices.length > 0 && !revealed && <span className="footer-loading text-coral"> · loading {readyCount}/{devices.length}</span>}</span>
         <span className="flex-1" />
-        <div className="footer-actions flex flex-wrap items-center gap-2">
+        <Button className="footer-toggle md:hidden" size="small" icon={<SettingOutlined />} aria-expanded={footerOpen} aria-controls="footer-actions"
+          onClick={() => setFooterOpen((o) => !o)}>{footerOpen ? "Hide" : "Options"} <DownOutlined className={`text-[10px] transition-transform ${footerOpen ? "" : "rotate-180"}`} /></Button>
+        <div id="footer-actions" className={`footer-actions flex flex-wrap items-center gap-2${footerOpen ? " footer-actions--open" : " max-md:hidden"}`}>
+          <div className="layout-controls layout-controls--footer flex basis-full flex-wrap items-center gap-2 md:hidden">{layoutControls}</div>
           <Tooltip title={scrolling ? "Each page scrolls inside its frame. Turn off to see only the first screen." : "Only the first screen is shown. Turn on to scroll inside each page."}>
             <label className={`footer-option footer-option--page-scroll${scrolling ? " footer-option--on" : ""}`}>
               <Switch size="small" checked={scrolling} onChange={setScrolling} />Scroll inside pages

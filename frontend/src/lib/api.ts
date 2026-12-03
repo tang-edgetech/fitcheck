@@ -58,10 +58,10 @@ async function request(path: string, o: Opts, retried = false): Promise<Response
     headers: {
       Accept: "application/json",
       "X-Requested-With": "XMLHttpRequest",
-      ...(o.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(o.body !== undefined && !(o.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
       ...(method !== "GET" ? { "X-XSRF-TOKEN": readCookie("XSRF-TOKEN") } : {}),
     },
-    body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+    body: o.body instanceof FormData ? o.body : o.body !== undefined ? JSON.stringify(o.body) : undefined,
   });
   if (res.status === 419 && !retried) {
     await ensureCsrf(true);
@@ -86,9 +86,9 @@ export async function api<T = unknown>(path: string, o: Opts = {}): Promise<T> {
   return (res.status === 204 ? null : await res.json()) as T;
 }
 
-/** POST that returns a file (e.g. audit export) and saves it in the browser. */
+/** Request that returns a file (e.g. audit export) and saves it in the browser: POST with a body, GET without one. */
 export async function download(path: string, body: unknown, fallbackName: string) {
-  const res = await request(path, { method: "POST", body });
+  const res = await request(path, body === undefined ? {} : { method: "POST", body });
   if (!res.ok) return fail(res, {});
   const cd = res.headers.get("Content-Disposition") ?? "";
   const name = /filename="?([^";]+)"?/.exec(cd)?.[1] ?? fallbackName;

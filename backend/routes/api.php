@@ -63,11 +63,19 @@ Route::middleware(['auth:sanctum', 'session.policy', 'audit', 'throttle:240,1'])
         Route::get('audit-logs/{auditLog}', [AuditLogController::class, 'show'])->middleware('can:audit.view')->name('audit.show');
         Route::post('audit-logs/export', [AuditLogController::class, 'export'])->middleware('can:audit.export')->name('audit.export');
 
-        Route::get('system-logs', [SystemLogController::class, 'index'])->middleware('can:systemlogs.view')->name('systemlogs.index');
+        Route::middleware('can:systemlogs.view')->group(function () {
+            Route::get('system-logs', [SystemLogController::class, 'index'])->name('systemlogs.index');
+            Route::post('system-logs/export', [SystemLogController::class, 'export'])->name('systemlogs.export');
+            Route::post('system-logs/remark', [SystemLogController::class, 'remark'])->name('systemlogs.remark');
+        });
 
         Route::get('settings', [SettingController::class, 'show'])->middleware('can:settings.manage')->name('settings.show');
         Route::put('settings', [SettingController::class, 'update'])->middleware('can:settings.manage')->name('settings.update');
         Route::get('settings/deploy-log', [\App\Http\Controllers\Api\DeployLogController::class, 'index'])->middleware('can:systemlogs.view')->name('settings.deploy-log');
+        Route::middleware(['can:settings.manage', 'can:screenviews.manage', 'can:families.manage'])->group(function () {
+            Route::get('settings/devices/export', [\App\Http\Controllers\Api\DeviceDataController::class, 'export'])->name('settings.devices.export');
+            Route::post('settings/devices/import', [\App\Http\Controllers\Api\DeviceDataController::class, 'import'])->name('settings.devices.import');
+        });
         Route::post('settings/system-log/prune', [SettingController::class, 'pruneSystemLog'])->middleware('can:systemlogs.view')->name('settings.prune-system-log');
     });
 });

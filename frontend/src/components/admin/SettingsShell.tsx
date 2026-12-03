@@ -3,13 +3,15 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { App, Skeleton, Tabs } from "antd";
-import { AppstoreAddOutlined, FileTextOutlined, LockOutlined, SettingOutlined } from "@ant-design/icons";
+import { AppstoreAddOutlined, DatabaseOutlined, FileTextOutlined, LockOutlined, SettingOutlined } from "@ant-design/icons";
 import { api, ApiError } from "@/lib/api";
 import { useAdmin } from "./AdminProvider";
 import { NoAccess, PageHead } from "./AdminShell";
 
 export type SettingsValues = Record<string, string | number | boolean>;
 export type SettingsGroup = "general" | "security" | "log" | "extra";
+/** Tabs: the settings groups plus Data (import and export of menu groups and devices, not a settings group) */
+type TabKey = SettingsGroup | "data";
 
 interface Ctx {
   s: SettingsValues;
@@ -36,14 +38,15 @@ export function useSettingsErrors() {
   };
 }
 
-const TABS: { key: SettingsGroup; label: string; icon: React.ReactNode; perm: string }[] = [
+const TABS: { key: TabKey; label: string; icon: React.ReactNode; perm: string }[] = [
   { key: "general", label: "General", icon: <SettingOutlined />, perm: "settings.manage" },
   { key: "security", label: "Security", icon: <LockOutlined />, perm: "settings.manage" },
   { key: "log", label: "Log", icon: <FileTextOutlined />, perm: "systemlogs.view" },
   { key: "extra", label: "Extra", icon: <AppstoreAddOutlined />, perm: "settings.manage" },
+  { key: "data", label: "Data", icon: <DatabaseOutlined />, perm: "screenviews.manage" },
 ];
 
-/** Settings page frame: header, one tab per route (/admin/settings/general, /security, /log, /extra) and the loaded values. */
+/** Settings page frame: header, one tab per route (/admin/settings/general, /security, /log, /extra, /data) and the loaded values. */
 export default function SettingsShell({ children }: { children: React.ReactNode }) {
   const { can, refresh } = useAdmin();
   const path = usePathname();
