@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { App, AutoComplete, Button, Checkbox, ConfigProvider, Input, Modal, Popover, Segmented, Switch, Tooltip } from "antd";
-import { AppstoreOutlined, ColumnWidthOutlined, DownOutlined, LeftOutlined, LinkOutlined, QuestionCircleOutlined, ReloadOutlined, RightOutlined, SettingOutlined } from "@ant-design/icons";
+import { App, AutoComplete, Button, ConfigProvider, Input, Modal, Segmented, Switch, Tooltip } from "antd";
+import { AppstoreOutlined, CheckOutlined, CloseOutlined, ColumnWidthOutlined, DownOutlined, LeftOutlined, LinkOutlined, QuestionCircleOutlined, ReloadOutlined, RightOutlined, SearchOutlined, SettingOutlined } from "@ant-design/icons";
 import DeviceFrame, { fitScale, hostOf } from "./DeviceFrame";
 import type { Device, PublicFamily } from "@/lib/types";
 import { API_BASE } from "@/lib/api";
@@ -84,6 +84,9 @@ function TesterInner() {
   /** Devices ticked in the active group's checklist; null = all of them */
   const [only, setOnly] = useState<string[] | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  /** Desktop: the device menu floats from just under the group tabs */
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const [menuTop, setMenuTop] = useState(0);
   const stripRef = useRef<HTMLElement>(null);
   const [box, setBox] = useState({ w: 1200, h: 600 });
 
@@ -267,14 +270,26 @@ function TesterInner() {
   /** Laptops, desktops and TVs are wide already: for them the switch turns them upright (Portrait) */
   const wideGroup = devices.length > 0 && devices.filter((d) => d.w > d.h).length > devices.length / 2;
   const turnLabel = wideGroup ? "Portrait" : "Landscape";
-  const pickDevices = (ids: string[]) => {
-    const picked = allDevices.map((d) => d.id).filter((id) => ids.includes(id));
-    const first = allDevices.slice(0, SHOW_FIRST).map((d) => d.id);
+  /** The device menu's Show: switch to that group (if another) and show the ticked devices */
+  const applyPick = (gid: string, ids: string[]) => {
+    const order = (families?.find((f) => f.id === gid)?.devices ?? []).map((d) => d.id);
+    const picked = order.filter((id) => ids.includes(id));
+    const first = order.slice(0, SHOW_FIRST);
+    if (gid !== active?.id) {
+      setGroup(gid); setFocus(-1);
+      stripPos.current = { left: 0, top: 0 };
+      stripRef.current?.scrollTo({ left: 0, top: 0 });
+    }
     setOnly(picked.length === first.length && picked.every((id, i) => id === first[i]) ? null : picked);
+    setPickerOpen(false);
+  };
+  const togglePicker = () => {
+    setMenuTop(toolbarRef.current?.getBoundingClientRect().bottom ?? 0);
+    setPickerOpen((o) => !o);
   };
   const showAll = () => setOnly(allDevices.map((d) => d.id));
   const selectGroup = (id: string) => {
-    if (id === active?.id) return; // the open tab toggles its device checklist (handled by the Popover)
+    if (id === active?.id) return; // the open tab opens the device menu instead
     setGroup(id); setOnly(null); setPickerOpen(false); setFocus(-1);
     stripPos.current = { left: 0, top: 0 };
     stripRef.current?.scrollTo({ left: 0, top: 0 });
@@ -400,7 +415,7 @@ function TesterInner() {
         <Link href="/" className="site-logo text-[22px] font-bold tracking-tight text-ink no-underline">
           {site.name.toLowerCase() === "fitcheck" ? <>fit<b className="text-coral">check</b></> : site.name}
         </Link>
-        <form className="url-form order-3 flex min-w-0 flex-1 basis-full gap-2 md:order-none md:max-w-[780px] md:basis-auto" onSubmit={(e) => { e.preventDefault(); submit(input); }}>
+        <form className="url-form order-3 flex min-w-0 flex-1 basis-full gap-2 md:order-none md:min-w-[260px] md:max-w-[780px] md:basis-auto" onSubmit={(e) => { e.preventDefault(); submit(input); }}>
           <AutoComplete
             className="url-input min-w-0 flex-1"
             value={input}
@@ -417,6 +432,7 @@ function TesterInner() {
           </AutoComplete>
           <Button type="primary" size="large" htmlType="submit" className="url-submit font-bold">Show</Button>
         </form>
+        <div className="layout-controls ml-auto flex flex-wrap items-center gap-3.5 max-md:hidden">{layoutControls}</div>
       </header>
 
       {(site.banner || (blocked && !deviceView)) && (
@@ -437,14 +453,15 @@ function TesterInner() {
         </div>
       )}
 
-      {/* Families + size + view */}
-      <div className="toolbar flex flex-wrap items-center gap-3.5 px-6 pb-3 pt-1.5 max-md:px-4">
+      {/* Device groups */}
+      <div ref={toolbarRef} className="toolbar flex flex-wrap items-center gap-3.5 px-6 pb-3 pt-1.5 max-md:px-4">
         <nav className="menu-navigation flex min-w-0 flex-1 overflow-x-auto max-md:basis-full [scrollbar-width:none]" aria-label="Device groups">
           <ul className="nav-tabs m-0 flex list-none gap-1 p-0">
             {families?.map((f) => {
               const on = f.id === active?.id;
-              const tab = (
-                <button type="button" onClick={() => selectGroup(f.id)}
+              return (
+                <li key={f.id} className={`menu-item${on ? " menu-item--active" : ""}`}>
+                <button type="button" onClick={() => (on ? togglePicker() : selectGroup(f.id))}
                   aria-pressed={on} aria-haspopup={on ? "dialog" : undefined} aria-expanded={on ? pickerOpen : undefined} data-family={f.id}
                   title={on ? "Choose which devices to show" : undefined}
                   className={`nav-tab${on ? " nav-tab--active" : ""}${on && partial ? " nav-tab--filtered" : ""} inline-flex cursor-pointer items-center whitespace-nowrap rounded-full border-0 px-3.5 py-1.5 font-semibold transition-colors ${on ? "bg-ink text-cream" : "bg-transparent text-muted hover:text-ink"}`}>
@@ -452,22 +469,16 @@ function TesterInner() {
                   <small className="nav-tab-count ml-1.5 font-mono text-[11px] opacity-70">{on && partial ? `${devices.length}/${f.devices.length}` : f.devices.length}</small>
                   {on && <DownOutlined className={`nav-tab-caret ml-1.5 text-[10px] transition-transform ${pickerOpen ? "rotate-180" : ""}`} />}
                 </button>
-              );
-              return (
-                <li key={f.id} className={`menu-item${on ? " menu-item--active" : ""}`}>
-                  {on ? (
-                    <Popover open={pickerOpen} onOpenChange={setPickerOpen} trigger="click" placement="bottomLeft" arrow={false}
-                      content={<DevicePicker devices={allDevices} selected={devices.map((d) => d.id)} onChange={pickDevices} rot={rot} />}>
-                      {tab}
-                    </Popover>
-                  ) : tab}
                 </li>
               );
             })}
           </ul>
         </nav>
-        <div className="layout-controls flex flex-wrap items-center gap-3.5 max-md:hidden">{layoutControls}</div>
       </div>
+      {pickerOpen && families && active && (
+        <DeviceMenu families={families} activeId={active.id} selected={devices.map((d) => d.id)} top={menuTop} rot={rot}
+          onApply={applyPick} onClose={() => setPickerOpen(false)} />
+      )}
 
       {/* Load progress: fills as each device finishes, then fades out once all are shown. Always 3px tall, so nothing shifts. */}
       <div className="load-progress h-[3px] flex-none overflow-hidden">
@@ -591,27 +602,168 @@ function TesterInner() {
 }
 
 /** Checklist of the active group's devices: tick the ones to show. */
-function DevicePicker({ devices, selected, onChange, rot }: { devices: Device[]; selected: string[]; onChange: (ids: string[]) => void; rot: boolean }) {
-  const all = selected.length === devices.length;
+/** Kinds of device, in the order the menu lists them */
+const KINDS = [
+  { key: "phone", label: "Phones" },
+  { key: "fold", label: "Foldables" },
+  { key: "tablet", label: "Tablets" },
+  { key: "desktop", label: "Laptops and desktops" },
+  { key: "tv", label: "TVs" },
+] as const;
+type Kind = (typeof KINDS)[number]["key"];
+function kindOf(d: Device): Kind {
+  if (d.type === "Desktop") return "desktop";
+  if (d.type === "TV") return "tv";
+  // Foldables open and folded stay together, even when the open one is stored as a tablet
+  if (/\b(fold|flip|razr)\b|fold\d|flip\d/i.test(d.name)) return "fold";
+  return d.type === "Tablet" ? "tablet" : "phone";
+}
+/** What a group shows when nothing is ticked yet: its first (newest) devices, as the tester does */
+const firstOf = (f: PublicFamily) => f.devices.slice(0, SHOW_FIRST).map((d) => d.id);
+
+/**
+ * Device menu ("mega menu"): every group on the left, the chosen group's devices by kind on the right.
+ * Floats over the devices (desktop: from under the group tabs; phones: full screen). Nothing changes until Show.
+ */
+function DeviceMenu({ families, activeId, selected, top, rot, onApply, onClose }: {
+  families: PublicFamily[]; activeId: string; selected: string[]; top: number; rot: boolean;
+  onApply: (groupId: string, ids: string[]) => void; onClose: () => void;
+}) {
+  const [gid, setGid] = useState(activeId);
+  /** Ticked devices per group while the menu is open */
+  const [picks, setPicks] = useState<Record<string, string[]>>({ [activeId]: selected });
+  const [q, setQ] = useState("");
+  const [jump, setJump] = useState("");
+  const panelRef = useRef<HTMLDivElement>(null);
+  const fam = families.find((f) => f.id === gid) ?? families[0];
+  const ticked = picks[fam.id] ?? firstOf(fam);
+  const setTicked = (ids: string[]) => setPicks((p) => ({ ...p, [fam.id]: ids }));
+  const toggle = (id: string) => setTicked(ticked.includes(id) ? ticked.filter((x) => x !== id) : [...ticked, id]);
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", k);
+    panelRef.current?.focus();
+    panelRef.current?.querySelector(".device-menu-group--on")?.scrollIntoView({ block: "nearest", inline: "center" });
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  /* A device picked from the search: bring it into view once its group is showing */
+  useEffect(() => {
+    if (!jump) return;
+    panelRef.current?.querySelector(`[data-device="${CSS.escape(jump)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [jump, gid]);
+
+  const kinds = KINDS.map((k) => ({ ...k, devices: fam.devices.filter((d) => kindOf(d) === k.key) })).filter((k) => k.devices.length);
+  const phones = kinds.find((k) => k.key === "phone")?.devices ?? [];
+  // Search looks through every brand group (not "All devices", which repeats them)
+  const term = q.trim().toLowerCase();
+  const hits = useMemo(() => {
+    if (!term) return [];
+    const seen = new Set<string>();
+    const out: { d: Device; f: PublicFamily }[] = [];
+    for (const f of families.filter((x) => x.id !== "all")) for (const d of f.devices) {
+      if (seen.has(d.id) || !`${d.name} ${d.brand}`.toLowerCase().includes(term)) continue;
+      seen.add(d.id); out.push({ d, f });
+    }
+    return out.slice(0, 60);
+  }, [term, families]);
+  const pickHit = (d: Device, f: PublicFamily) => {
+    const cur = picks[f.id] ?? firstOf(f);
+    setPicks((p) => ({ ...p, [f.id]: cur.includes(d.id) ? cur : [...cur, d.id] }));
+    setGid(f.id); setQ(""); setJump(d.id);
+  };
+  const chip = "device-menu-quick cursor-pointer whitespace-nowrap rounded-full border border-solid border-sand bg-white px-3 py-1 text-[13px] text-muted hover:border-coral hover:text-coral";
+
+  const card = (d: Device) => {
+    const on = ticked.includes(d.id);
+    const r = dims(d, rot);
+    const m = Math.max(r.w, r.h);
+    return (
+      <button key={d.id} type="button" role="checkbox" aria-checked={on} data-device={d.id} onClick={() => toggle(d.id)}
+        className={`device-menu-card${on ? " device-menu-card--on" : ""} flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl border border-solid px-2.5 py-2 text-left max-md:gap-2 max-md:px-2 transition-colors ${on ? "border-coral bg-coral-soft" : "border-sand bg-white hover:border-[#e8c9b8]"} ${jump === d.id ? "ring-2 ring-coral" : ""}`}>
+        <span className={`device-menu-check flex size-4 flex-none items-center justify-center rounded border border-solid text-[10px] ${on ? "border-coral bg-coral text-white" : "border-[#d8c5b8] bg-white text-transparent"}`}><CheckOutlined /></span>
+        <span className="device-menu-shape flex w-6 flex-none items-center justify-center max-md:hidden" aria-hidden>
+          <span className={`block border-[1.5px] border-solid border-ink/60 ${d.type === "Mobile" ? "rounded-[3px]" : "rounded-[2px]"}`} style={{ width: Math.max(6, Math.round((r.w / m) * 22)), height: Math.max(6, Math.round((r.h / m) * 22)) }} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="device-menu-name block truncate text-[14px] font-semibold text-ink max-md:whitespace-normal max-md:text-[13px] max-md:leading-tight">{d.name}</span>
+          <span className="device-menu-size font-mono text-[11px] text-muted">{r.w} × {r.h}</span>
+        </span>
+      </button>
+    );
+  };
+
   return (
-    <div className="device-picker w-64 max-w-[80vw]">
-      <div className="device-picker-head flex items-center justify-between border-0 border-b border-solid border-sand pb-2">
-        <Checkbox className="device-picker-all font-semibold" checked={all} indeterminate={!all && selected.length > 0}
-          onChange={(e) => onChange(e.target.checked ? devices.map((d) => d.id) : [])}>All devices</Checkbox>
-        <span className="font-mono text-[11px] text-muted">{selected.length}/{devices.length}</span>
+    <div className="device-menu fixed inset-0 z-50 md:bottom-0 md:top-[var(--mm-top)] md:z-40" style={{ "--mm-top": `${top}px` } as React.CSSProperties}>
+      <div className="device-menu-backdrop absolute inset-0 hidden bg-[rgba(42,29,23,.35)] md:block" onClick={onClose} aria-hidden />
+      <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Choose devices"
+        className="device-menu-panel relative flex h-full flex-col bg-white outline-none md:mx-6 md:h-auto md:max-h-[calc(100%-24px)] md:rounded-b-2xl md:border md:border-t-0 md:border-solid md:border-sand md:shadow-[0_18px_40px_rgba(42,29,23,.18)]">
+        {/* Phones: title and close */}
+        <div className="device-menu-top flex items-center gap-2 border-0 border-b border-solid border-sand px-4 py-3 md:hidden">
+          <b className="flex-1 text-[16px]">Choose devices</b>
+          <Button className="device-menu-close" type="text" icon={<CloseOutlined />} onClick={onClose} aria-label="Close" />
+        </div>
+        <div className="device-menu-body flex min-h-0 flex-1 max-md:flex-col">
+          {/* Groups: a column on desktop, a scrolling row on phones */}
+          <nav className="device-menu-groups flex flex-none gap-1 overflow-auto border-0 border-solid border-sand p-2 max-md:border-b md:w-52 md:flex-col md:border-r max-md:[scrollbar-width:none] md:[scrollbar-width:thin]" aria-label="Groups">
+            {families.map((f) => {
+              const on = f.id === fam.id && !term;
+              return (
+                <button key={f.id} type="button" aria-pressed={on} onClick={() => { setGid(f.id); setQ(""); setJump(""); }}
+                  className={`device-menu-group${on ? " device-menu-group--on" : ""} flex flex-none cursor-pointer items-center justify-between gap-3 whitespace-nowrap rounded-lg border-0 px-3 py-2 text-left text-[14px] transition-colors ${on ? "bg-ink font-semibold text-cream" : "bg-transparent text-muted hover:bg-cream hover:text-ink"}`}>
+                  <span>{f.name}</span>
+                  <small className="font-mono text-[11px] opacity-70">{f.id === activeId || picks[f.id] ? `${(picks[f.id] ?? (f.id === activeId ? selected : [])).length}/` : ""}{f.devices.length}</small>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="device-menu-main flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="device-menu-tools flex flex-wrap items-center gap-2 px-4 pb-2 pt-3">
+              <Input className="device-menu-search min-w-48 flex-1" allowClear prefix={<SearchOutlined className="text-muted" />} placeholder="Find a device in every brand"
+                value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a device" />
+              {!term && (
+                <div className="device-menu-quicks flex flex-wrap gap-1.5">
+                  {fam.devices.length > SHOW_FIRST && <button type="button" className={chip} onClick={() => setTicked(firstOf(fam))}>First {SHOW_FIRST}</button>}
+                  <button type="button" className={chip} onClick={() => setTicked(fam.devices.map((d) => d.id))}>All {fam.devices.length}</button>
+                  {phones.length > 0 && phones.length < fam.devices.length && <button type="button" className={chip} onClick={() => setTicked(phones.map((d) => d.id))}>Phones only</button>}
+                  <button type="button" className={chip} onClick={() => setTicked([])}>None</button>
+                </div>
+              )}
+            </div>
+
+            <div className="device-menu-list min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+              {term ? (
+                hits.length ? (
+                  <div className="device-menu-hits grid gap-1.5">
+                    <p className="m-0 mt-1 text-[12px] text-muted">Pick one to open its group with it ticked.</p>
+                    {hits.map(({ d, f }) => (
+                      <button key={d.id} type="button" onClick={() => pickHit(d, f)}
+                        className="device-menu-hit flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-solid border-sand bg-white px-3 py-2 text-left hover:border-coral">
+                        <span className="min-w-0 truncate"><b className="text-[14px] text-ink">{d.name}</b> <span className="text-[12px] text-muted">in {f.name}</span></span>
+                        <small className="flex-none font-mono text-[11px] text-muted">{dims(d, rot).w} × {dims(d, rot).h}</small>
+                      </button>
+                    ))}
+                  </div>
+                ) : <p className="device-menu-empty mt-6 text-center text-muted">No device matches “{q.trim()}”.</p>
+              ) : kinds.map((k) => (
+                <section key={k.key} className={`device-menu-kind device-menu-kind--${k.key}`}>
+                  <h3 className="device-menu-kind-title mb-2 mt-3 text-[12px] font-semibold uppercase tracking-wide text-muted">{k.label} · {k.devices.length}</h3>
+                  <div className="grid grid-cols-2 gap-2 md:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]">{k.devices.map(card)}</div>
+                </section>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="device-menu-foot flex items-center gap-2 border-0 border-t border-solid border-sand px-4 py-3">
+          <span className="device-menu-count min-w-0 flex-1 truncate text-[13px] text-muted"><b className="text-ink">{ticked.length}</b> of {fam.devices.length} · {fam.name}</span>
+          <Button className="device-menu-cancel max-md:hidden" onClick={onClose}>Cancel</Button>
+          <Button className="device-menu-show" type="primary" disabled={!ticked.length} onClick={() => onApply(fam.id, ticked)}>
+            {ticked.length ? `Show ${ticked.length} device${ticked.length === 1 ? "" : "s"}` : "Tick a device"}
+          </Button>
+        </div>
       </div>
-      <Checkbox.Group className="device-picker-list mt-1 flex max-h-72 flex-col flex-nowrap overflow-y-auto" value={selected} onChange={(v) => onChange(v as string[])}>
-        {devices.map((d) => {
-          const r = dims(d, rot);
-          return (
-            <Checkbox key={d.id} value={d.id} className="device-picker-item m-0 w-full rounded-md px-1 py-1.5 hover:bg-cream">
-              <span className="flex w-full items-baseline justify-between gap-3">
-                <span>{d.name}</span><small className="font-mono text-[11px] text-muted">{r.w}×{r.h}</small>
-              </span>
-            </Checkbox>
-          );
-        })}
-      </Checkbox.Group>
     </div>
   );
 }
