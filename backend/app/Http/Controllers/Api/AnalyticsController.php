@@ -57,10 +57,28 @@ class AnalyticsController extends Controller
     /** All values of one dimension (for "Show all" and its export) */
     public function breakdownIndex(Request $request): JsonResponse
     {
-        $request->validate(['dim' => ['required', Rule::in(array_keys(self::DIMS))], 'limit' => ['nullable', 'integer', 'min:1', 'max:1000']]);
+        $request->validate([
+            'dim' => ['required', Rule::in(array_keys(self::DIMS))],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:1000'],
+            'sort' => ['nullable', Rule::in(['visitors', 'sessions', 'pageviews', 'tests'])],
+            'search' => ['nullable', 'string', 'max:100'],
+        ]);
         [$from, $to] = $this->range($request);
+        $q = $this->filtered($request, $from, $to);
+        if ($s = trim((string) $request->query('search'))) {
+            $q->where(self::DIMS[$request->query('dim')], 'like', '%'.addcslashes($s, '%_\\').'%');
+        }
+        $rows = $this->breakdown($q, $request->query('dim'), (int) $request->query('limit', 200), $request->query('sort', 'visitors'));
 
-        return response()->json(['data' => $this->breakdown($this->filtered($request, $from, $to), $request->query('dim'), (int) $request->query('limit', 200))]);
+        // sums: totals for the same filters, so each card's share adds up to its own scope
+        $sums = (clone $q)->toBase()->selectRaw("count(distinct visitor_id) as visitors, count(distinct session_id) as sessions,
+            sum(case when event = 'pageview' then 1 else 0 end) as pageviews, sum(case when event = 'test' then 1 else 0 end) as tests")->first();
+
+        return response()->json([
+            'data' => $rows,
+            'total' => $this->breakdownCount($q, $request->query('dim')),
+            'sums' => array_map('intval', (array) $sums),
+        ]);
     }
 
     /** The visits themselves: paged, sortable by any column */
@@ -114,7 +132,9 @@ class AnalyticsController extends Controller
                 'meta' => ['kind' => 'breakdown', 'dim' => $data['dim'], 'from' => $from->toIso8601String(), 'to' => $to->toIso8601String()]]);
 
             return $this->csv("fitcheck-analytics-{$data['dim']}-{$stamp}.csv", array_keys($rows[0] ?? ['value' => 1, 'visitors' => 1, 'sessions' => 1, 'pageviews' => 1, 'tests' => 1]),
-                (function () use ($rows) { yield from $rows; })());
+                (function () use ($rows) {
+                    yield from $rows;
+                })());
         }
 
         abort_if(empty($data['ids']) && ! $request->boolean('all'), 422, 'Select visits to export, or choose to export all matching visits.');
@@ -248,13 +268,19 @@ class AnalyticsController extends Controller
     }
 
     /** @return list<array<string, int|string>> */
-    private function breakdown(Builder $q, string $dim, int $limit): array
+    /** How many different values the dimension has (for "showing 10 of 240") */
+    private function breakdownCount(Builder $q, string $dim): int
+    {
+        return (int) (clone $q)->toBase()->distinct()->count(self::DIMS[$dim]) + ((clone $q)->whereNull(self::DIMS[$dim])->exists() ? 1 : 0);
+    }
+
+    private function breakdown(Builder $q, string $dim, int $limit, string $sort = 'visitors'): array
     {
         $col = self::DIMS[$dim];
         $withCountry = in_array($dim, ['region', 'city'], true); // "Springfield" alone could be anywhere
         $base = (clone $q)->toBase()->selectRaw("{$col} as value".($withCountry ? ', country' : '').", count(distinct visitor_id) as visitors, count(distinct session_id) as sessions,
             sum(case when event = 'pageview' then 1 else 0 end) as pageviews, sum(case when event = 'test' then 1 else 0 end) as tests")
-            ->groupBy($withCountry ? [$col, 'country'] : [$col])->orderByDesc('visitors')->orderByDesc('pageviews')->limit(max(1, min(5000, $limit)));
+            ->groupBy($withCountry ? [$col, 'country'] : [$col])->orderByDesc($sort)->orderByDesc('visitors')->limit(max(1, min(5000, $limit)));
 
         return $base->get()->map(fn ($r) => array_filter([
             'value' => $r->value ?? self::NONE,

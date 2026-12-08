@@ -106,6 +106,10 @@ class CollectController extends Controller
                 'tested_size' => $d['e'] === 'test' ? ($d['size'] ?? null) : null,
                 'user_agent' => $ua !== '' ? $ua : null,
             ]);
+            // Earlier visits from this address that arrived without a location get this one
+            if ($location['country']) {
+                Visit::query()->where('ip', $ip)->whereNull('country')->update($location);
+            }
         } catch (Throwable $e) {
             Monitor::flag('collect', 'save_failed', "Beacon couldn't be saved: ".$e->getMessage(), ['exception' => get_class($e), 'event_type' => $d['e']], 'error', 'save');
         }

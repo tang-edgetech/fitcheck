@@ -49,6 +49,8 @@ class Monitor
                 'country' => $request?->header('CF-IPCountry'),
                 'cf_ray' => $request?->header('CF-Ray'),
                 'via_cloudflare' => $request ? ClientIp::viaCloudflare($request) : null,
+                'remote_addr' => $request?->server('REMOTE_ADDR'),
+                'cf_connecting_ip' => $request?->header('CF-Connecting-IP'),
                 'method' => $request?->method(),
                 'route' => $request?->route()?->getName(),
                 'origin' => $request?->header('Origin'),

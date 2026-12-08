@@ -18,8 +18,6 @@ const DIMS: Record<string, string> = {
   utm_medium: "UTM medium", utm_campaign: "UTM campaign", page: "Page", site: "Site address", tested: "Tested website",
   group: "Device group", view: "Tester view", size: "Tester size", event: "Event", ip: "IP address",
 };
-/** Breakdown cards on the page, in order */
-const CARDS = ["country", "city", "device", "browser", "os", "screen", "referrer", "utm_source", "tested", "group", "page", "language"];
 const NONE = "(none)";
 const PRESETS: { key: string; label: string; days?: number; hours?: number }[] = [
   { key: "24h", label: "Last 24 hours", hours: 24 }, { key: "7d", label: "Last 7 days", days: 7 }, { key: "30d", label: "Last 30 days", days: 30 },
@@ -91,7 +89,7 @@ export default function AnalyticsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setReport(await api<Report>("/analytics/report", { query: { ...query, dims: CARDS.join(",") } }));
+      setReport(await api<Report>("/analytics/report", { query: { ...query, dims: "none" } }));
     } catch (e) { message.error(e instanceof ApiError ? e.message : "Could not load analytics."); }
     finally { setLoading(false); }
   }, [query, message]);
@@ -177,13 +175,7 @@ export default function AnalyticsPage() {
         {report ? <Chart series={report.series} metric={metric} hourly={report.range.interval === "hour"} /> : <Skeleton active />}
       </div>
 
-      {/* Breakdowns */}
-      <div className="analytics-breakdowns mb-6 grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-        {CARDS.map((dim) => (
-          <Breakdown key={dim} dim={dim} rows={report?.breakdowns[dim]} total={report?.kpis.visitors ?? 0} query={query}
-            onPick={(v) => addFilter({ dim, not: false, values: [v] })} />
-        ))}
-      </div>
+      <Breakdowns query={query} onPick={(dim, v, not) => addFilter({ dim, not, values: [v] })} />
 
       <Visits query={query} />
     </div>
@@ -241,8 +233,11 @@ function Chart({ series, metric, hourly }: { series: Report["series"]; metric: M
   const ih = H - top - bottom, iw = Math.max(1, W - left - right);
   const values = series.map((s) => s[metric]);
   const max = Math.max(1, ...values);
-  const step = Math.pow(10, Math.floor(Math.log10(max)));
+  // About 4 gridlines at whole, round steps (1, 2, 5, 10, 20, 50…)
+  const mag = Math.pow(10, Math.floor(Math.log10(max / 4 || 1)));
+  const step = Math.max(1, [1, 2, 5, 10].map((m) => m * mag).find((x) => x >= max / 4) ?? 10 * mag);
   const yMax = Math.ceil(max / step) * step;
+  const ticks = Array.from({ length: Math.round(yMax / step) + 1 }, (_, i) => i * step);
   const x = (i: number) => left + (series.length === 1 ? iw / 2 : (i / (series.length - 1)) * iw);
   const y = (v: number) => top + ih - (v / yMax) * ih;
   const line = values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
@@ -267,14 +262,14 @@ function Chart({ series, metric, hourly }: { series: Report["series"]; metric: M
               <stop offset="100%" stopColor="#e0532b" stopOpacity="0" />
             </linearGradient>
           </defs>
-          {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-            <g key={f}>
-              <line x1={left} x2={W - right} y1={y(yMax * f)} y2={y(yMax * f)} stroke="#f0f2f5" strokeDasharray={f ? "3 3" : undefined} />
-              <text x={left - 8} y={y(yMax * f) + 3.5} textAnchor="end" fontSize="10.5" fill="#9aa5b1">{num(Math.round(yMax * f))}</text>
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1={left} x2={W - right} y1={y(t)} y2={y(t)} stroke="#f0f2f5" strokeDasharray={t ? "3 3" : undefined} />
+              <text x={left - 8} y={y(t) + 3.5} textAnchor="end" fontSize="10.5" fill="#9aa5b1">{num(t)}</text>
             </g>
           ))}
           {series.map((s, i) => i % labels === 0 && (
-            <text key={s.t} x={x(i)} y={H - 6} textAnchor="middle" fontSize="10.5" fill="#9aa5b1">{hourly ? dayjs(s.t).format("HH:00") : dayjs(s.t).format("D MMM")}</text>
+            <text key={s.t} x={x(i)} y={H - 6} textAnchor={x(i) < left + 24 ? "start" : x(i) > W - right - 24 ? "end" : "middle"} fontSize="10.5" fill="#9aa5b1">{hourly ? dayjs(s.t).format("HH:00") : dayjs(s.t).format("D MMM")}</text>
           ))}
           <path d={area} fill="url(#analytics-fill)" />
           <path d={line} fill="none" stroke="#e0532b" strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" />
@@ -298,31 +293,120 @@ function Chart({ series, metric, hourly }: { series: Report["series"]; metric: M
   );
 }
 
-/* ---------- One breakdown card (top 10), "Show all" opens the full list ---------- */
-function Breakdown({ dim, rows, total, query, onPick }: { dim: string; rows?: Row[]; total: number; query: Record<string, unknown>; onPick: (v: string) => void }) {
-  const [all, setAll] = useState(false);
+/* ---------- Breakdowns: grouped cards, each with tabs, its own search and sort; show/hide cards ---------- */
+const GROUPS: { key: string; title: string; dims: string[]; tests?: boolean }[] = [
+  { key: "location", title: "Location", dims: ["country", "region", "city"] },
+  { key: "devices", title: "Devices", dims: ["device", "browser", "os", "screen", "viewport", "language"] },
+  { key: "sources", title: "Traffic sources", dims: ["referrer", "utm_source", "utm_medium", "utm_campaign"] },
+  { key: "tester", title: "Tester use", dims: ["tested", "group", "view", "size"], tests: true }, // counts tester runs only
+  { key: "pages", title: "Pages", dims: ["page", "site", "event"] },
+];
+const SHORT: Record<string, string> = {
+  device: "Type", os: "OS", screen: "Screen", viewport: "Window", utm_source: "UTM source", utm_medium: "UTM medium",
+  utm_campaign: "UTM campaign", tested: "Website", group: "Device group", view: "View", size: "Size", site: "Site",
+};
+const SORTS = [{ value: "visitors", label: "Visitors" }, { value: "sessions", label: "Visits" }, { value: "pageviews", label: "Page views" }, { value: "tests", label: "Tests" }] as const;
+type SortKey = (typeof SORTS)[number]["value"];
+const CARDS_KEY = "fitcheck-analytics-cards";
+type Pick = (dim: string, v: string, not: boolean) => void;
+
+function Breakdowns({ query, onPick }: { query: Record<string, unknown>; onPick: Pick }) {
+  const [shown, setShown] = useState<string[]>(() => {
+    try { const s = JSON.parse(localStorage.getItem(CARDS_KEY) || "null"); if (Array.isArray(s)) return s; } catch { /* default */ }
+    return GROUPS.map((g) => g.key);
+  });
+  const pick = (keys: string[]) => { setShown(keys); try { localStorage.setItem(CARDS_KEY, JSON.stringify(keys)); } catch { /* fine */ } };
   return (
-    <div className={`analytics-breakdown analytics-breakdown--${dim} rounded-xl border border-solid border-[#e6ebf1] bg-white p-4`}>
+    <div className="analytics-breakdowns-section mb-4">
       <div className="mb-2 flex items-center gap-2">
-        <b className="flex-1 text-[15px]">{DIMS[dim]}</b>
-        <Button size="small" type="link" onClick={() => setAll(true)} disabled={!rows?.length}>Show all</Button>
+        <b className="flex-1 text-[15px]">Breakdowns</b>
+        <Popover trigger="click" placement="bottomRight" title="Cards" content={(
+          <div className="grid gap-2">
+            <Checkbox.Group className="grid gap-1" value={shown} onChange={(v) => pick(v as string[])} options={GROUPS.map((g) => ({ value: g.key, label: g.title }))} />
+            <div className="flex gap-2 border-0 border-t border-solid border-[#eef1f5] pt-2">
+              <Button size="small" onClick={() => pick(GROUPS.map((g) => g.key))}>Show all</Button>
+              <Button size="small" onClick={() => pick([])}>Hide all</Button>
+            </div>
+          </div>
+        )}>
+          <Button className="analytics-cards-btn" icon={<SettingOutlined />}>Cards</Button>
+        </Popover>
       </div>
-      {!rows ? <Skeleton active paragraph={{ rows: 4 }} /> : !rows.length ? <p className="m-0 py-4 text-center text-[13px] text-[#8a96a3]">No data</p> : (
-        <ul className="m-0 grid list-none gap-1 p-0">
-          {rows.map((r) => (
-            <li key={`${r.value}-${r.country ?? ""}`}>
-              <button type="button" onClick={() => onPick(r.value)} title="Filter by this"
-                className="relative flex w-full cursor-pointer items-center gap-2 overflow-hidden rounded-md border-0 bg-transparent px-2 py-1.5 text-left text-[13px] hover:bg-[#f5f7fa]">
-                <span className="absolute inset-y-0 left-0 rounded-md bg-[#fdeee8]" style={{ width: `${total ? Math.min(100, (r.visitors / total) * 100) : 0}%` }} />
-                <span className="relative min-w-0 flex-1 truncate">{label(dim, r.value, r.country)}</span>
-                <span className="relative font-semibold tabular-nums">{num(r.visitors)}</span>
-                <span className="relative w-12 text-right tabular-nums text-[#8a96a3]">{total ? `${Math.round((r.visitors / total) * 100)}%` : ""}</span>
-              </button>
-            </li>
-          ))}
+      {shown.length === 0 ? (
+        <p className="m-0 rounded-xl border border-dashed border-[#dfe5ec] bg-white py-6 text-center text-[13px] text-[#8a96a3]">All cards are hidden. Use Cards to show them.</p>
+      ) : (
+        <div className="analytics-breakdowns grid gap-4 xl:grid-cols-2">
+          {GROUPS.filter((g) => shown.includes(g.key)).map((g) => <GroupCard key={g.key} group={g} query={query} onPick={onPick} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GroupCard({ group, query, onPick }: { group: (typeof GROUPS)[number]; query: Record<string, unknown>; onPick: Pick }) {
+  const [dim, setDim] = useState(group.dims[0]);
+  const [sort, setSort] = useState<SortKey>("visitors");
+  const [typed, setTyped] = useState("");
+  const [search, setSearch] = useState("");
+  const [data, setData] = useState<{ rows: Row[]; total: number; sums: Record<SortKey, number> } | null>(null);
+  const [all, setAll] = useState(false);
+  // "Tester use" looks at tester runs only (a page view has no tested website)
+  const scoped = useMemo(() => (group.tests ? { ...query, "f[event]": ["test"] } : query), [query, group.tests]);
+  useEffect(() => { const t = setTimeout(() => setSearch(typed.trim()), 300); return () => clearTimeout(t); }, [typed]);
+  useEffect(() => {
+    let live = true;
+    api<{ data: Row[]; total: number; sums: Record<SortKey, number> }>("/analytics/breakdown", { query: { ...(scoped as Record<string, string>), dim, limit: 10, sort, search } })
+      .then((r) => { if (live) setData({ rows: r.data, total: r.total, sums: r.sums }); })
+      .catch(() => { if (live) setData({ rows: [], total: 0, sums: { visitors: 0, sessions: 0, pageviews: 0, tests: 0 } }); });
+    return () => { live = false; };
+  }, [scoped, dim, sort, search]);
+  const total = data?.sums[sort] ?? 0;
+  return (
+    <div className={`analytics-breakdown analytics-breakdown--${group.key} flex flex-col rounded-xl border border-solid border-[#e6ebf1] bg-white p-4`}>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <b className="text-[14px]">{group.title}</b>
+        <span className="flex-1" />
+        <Input size="small" allowClear placeholder="Search" className="analytics-breakdown-search w-36" value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <Select size="small" className="analytics-breakdown-sort w-28" value={sort} onChange={setSort} options={SORTS.map((s) => ({ value: s.value, label: s.label }))} />
+      </div>
+      {group.dims.length > 1 && (
+        <div className="-mx-1 mb-2 overflow-x-auto px-1 [scrollbar-width:none]">
+          <Segmented size="small" value={dim} onChange={(d) => { setDim(d as string); setTyped(""); setSearch(""); }}
+            options={group.dims.map((d) => ({ value: d, label: SHORT[d] ?? DIMS[d] }))} />
+        </div>
+      )}
+      <div className="flex items-center gap-2 border-0 border-b border-solid border-[#f0f2f5] px-2 pb-1 text-[11px] uppercase tracking-wide text-[#9aa5b1]">
+        <span className="flex-1">{DIMS[dim]}</span><span>{SORTS.find((s) => s.value === sort)?.label}</span><span className="w-11 text-right">Share</span>
+      </div>
+      {!data ? <Skeleton active paragraph={{ rows: 5 }} title={false} className="pt-2" /> : !data.rows.length ? (
+        <p className="m-0 py-6 text-center text-[13px] text-[#8a96a3]">{search ? "Nothing matches" : "No data"}</p>
+      ) : (
+        <ul className="m-0 grid list-none gap-0.5 p-0 pt-1">
+          {data.rows.map((r) => {
+            const share = total ? Math.min(100, (r[sort] / total) * 100) : 0;
+            return (
+              <li key={`${r.value}-${r.country ?? ""}`} className="group relative">
+                <button type="button" onClick={() => onPick(dim, r.value, false)} title="Show only this"
+                  className="relative flex w-full cursor-pointer items-center gap-2 overflow-hidden rounded-md border-0 bg-transparent px-2 py-1.5 text-left text-[13px] hover:bg-[#f7f9fb]">
+                  <span className="absolute inset-y-1 left-0 rounded bg-[#fdf0eb]" style={{ width: `${share}%` }} />
+                  <span className="relative min-w-0 flex-1 truncate">{label(dim, r.value, r.country)}</span>
+                  <span className="relative tabular-nums text-[#1f2937]">{num(r[sort])}</span>
+                  <span className="relative w-11 text-right text-[12px] tabular-nums text-[#8a96a3]">{total ? `${share > 0 && share < 1 ? "<1" : Math.round(share)}%` : ""}</span>
+                </button>
+                <Tooltip title="Hide this">
+                  <button type="button" aria-label="Hide this" onClick={() => onPick(dim, r.value, true)}
+                    className="absolute right-[3.25rem] top-1/2 hidden -translate-y-1/2 cursor-pointer rounded border-0 bg-white px-1.5 text-[11px] text-[#8a96a3] shadow-sm hover:text-[#c2410c] group-hover:block">✕</button>
+                </Tooltip>
+              </li>
+            );
+          })}
         </ul>
       )}
-      {all && <BreakdownAll dim={dim} query={query} onClose={() => setAll(false)} onPick={(v) => { setAll(false); onPick(v); }} />}
+      <div className="mt-auto flex items-center gap-2 pt-2 text-[12px] text-[#8a96a3]">
+        <span className="flex-1">{data && data.rows.length ? `Top ${data.rows.length} of ${num(data.total)}` : ""}</span>
+        <Button size="small" type="link" className="px-0" onClick={() => setAll(true)} disabled={!data?.rows.length}>Show all</Button>
+      </div>
+      {all && <BreakdownAll dim={dim} query={scoped} onClose={() => setAll(false)} onPick={(v) => { setAll(false); onPick(dim, v, false); }} />}
     </div>
   );
 }
@@ -385,6 +469,43 @@ const COLS: { key: keyof Visit; title: string; on?: boolean; width?: number; ren
   { key: "user_agent", title: "User agent", width: 320, render: (v) => <span className="line-clamp-2 text-[12px] text-[#5c6978]">{v.user_agent}</span> },
 ];
 const COLS_KEY = "fitcheck-analytics-columns";
+/** Visits columns that can be filtered, and the API dimension behind each */
+const COL_DIM: Partial<Record<keyof Visit, string>> = {
+  event: "event", ip: "ip", country: "country", device_type: "device", browser: "browser", os: "os", screen: "screen", viewport: "viewport",
+  tested_host: "tested", tested_group: "group", referrer_host: "referrer", utm_source: "utm_source", utm_medium: "utm_medium",
+  utm_campaign: "utm_campaign", path: "page", language: "language", site_host: "site",
+};
+const NO_MATCH = "__no_match__";
+
+/** Header filter for one Visits column: search the values seen in the period, tick any number */
+function ColumnFilter({ dim, query, value, onApply, close }: { dim: string; query: Record<string, unknown>; value: string[]; onApply: (v: string[]) => void; close: () => void }) {
+  const [search, setSearch] = useState("");
+  const [opts, setOpts] = useState<{ value: string; n: number }[] | null>(null);
+  const [sel, setSel] = useState<string[]>(value);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      api<{ data: { value: string; n: number }[] }>("/analytics/values", { query: { from: query.from as string, to: query.to as string, dim, search } })
+        .then((r) => setOpts(r.data)).catch(() => setOpts([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [dim, search, query.from, query.to]);
+  return (
+    <div className="analytics-col-filter w-64 p-2" onKeyDown={(e) => e.stopPropagation()}>
+      <Input size="small" allowClear placeholder={`Search ${DIMS[dim].toLowerCase()}`} value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="my-2 max-h-56 overflow-y-auto">
+        {!opts ? <Skeleton active title={false} paragraph={{ rows: 4 }} /> : !opts.length ? <p className="m-0 py-3 text-center text-[12px] text-[#8a96a3]">No values</p> : (
+          <Checkbox.Group className="grid gap-1" value={sel}
+            onChange={(v) => setSel([...sel.filter((x) => !opts.some((o) => o.value === x)), ...(v as string[])])}
+            options={opts.map((o) => ({ value: o.value, label: <span className="flex w-48 justify-between gap-2 text-[13px]"><span className="truncate">{label(dim, o.value)}</span><small className="text-[#8a96a3]">{num(o.n)}</small></span> }))} />
+        )}
+      </div>
+      <div className="flex items-center justify-between border-0 border-t border-solid border-[#f0f2f5] pt-2">
+        <Button size="small" type="link" className="px-0" disabled={!sel.length && !value.length} onClick={() => { setSel([]); onApply([]); close(); }}>Reset</Button>
+        <Button size="small" type="primary" onClick={() => { onApply(sel); close(); }}>Apply{sel.length ? ` (${sel.length})` : ""}</Button>
+      </div>
+    </div>
+  );
+}
 
 function Visits({ query }: { query: Record<string, unknown> }) {
   const { can } = useAdmin();
@@ -400,24 +521,37 @@ function Visits({ query }: { query: Record<string, unknown> }) {
     return COLS.filter((c) => c.on).map((c) => c.key);
   });
   const pickCols = (keys: string[]) => { setShown(keys); try { localStorage.setItem(COLS_KEY, JSON.stringify(keys)); } catch { /* fine */ } };
+  /** Filters set from the table's column headers; they apply to this table only, on top of the page filters */
+  const [colFilters, setColFilters] = useState<Record<string, string[]>>({});
+  const vquery = useMemo(() => {
+    const out: Record<string, unknown> = { ...query };
+    for (const [dim, vals] of Object.entries(colFilters)) {
+      if (!vals.length) continue;
+      const page = out[`f[${dim}]`] as string[] | undefined;
+      const both = page ? vals.filter((v) => page.includes(v)) : vals;
+      out[`f[${dim}]`] = both.length ? both : [NO_MATCH];
+    }
+    return out;
+  }, [query, colFilters]);
+  const activeCols = Object.entries(colFilters).filter(([, v]) => v.length);
 
   // A new filter starts again at page 1
   // eslint-disable-next-line react-hooks/set-state-in-effect -- reset paging when the filters change
-  useEffect(() => { setPage((p) => ({ ...p, current: 1 })); }, [query]);
+  useEffect(() => { setPage((p) => ({ ...p, current: 1 })); }, [vquery]);
   useEffect(() => {
     let live = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loading flag for the request below
     setLoading(true);
-    api<{ data: Visit[]; total: number }>("/analytics/visits", { query: { ...(query as Record<string, string>), page: page.current, per_page: page.pageSize, sort: sort.field, dir: sort.dir } })
+    api<{ data: Visit[]; total: number }>("/analytics/visits", { query: { ...(vquery as Record<string, string>), page: page.current, per_page: page.pageSize, sort: sort.field, dir: sort.dir } })
       .then((r) => { if (live) { setRows(r.data); setTotal(r.total); } })
       .catch((e) => message.error(e instanceof ApiError ? e.message : "Could not load visits."))
       .finally(() => live && setLoading(false));
     return () => { live = false; };
-  }, [query, page, sort, message]);
+  }, [vquery, page, sort, message]);
 
   const exportCsv = async (all: boolean) => {
     try {
-      await download("/analytics/export", all ? { ...query, kind: "visits", all: true } : { kind: "visits", ids: selected }, "fitcheck-visits.csv");
+      await download("/analytics/export", all ? { ...vquery, kind: "visits", all: true } : { kind: "visits", ids: selected }, "fitcheck-visits.csv");
       message.success(all ? `Exported all ${num(total)} matching visits.` : `Exported ${selected.length} visits.`);
     } catch (e) { message.error(e instanceof ApiError ? e.message : "Export failed."); }
   };
@@ -425,6 +559,14 @@ function Visits({ query }: { query: Record<string, unknown> }) {
   const columns: TableProps<Visit>["columns"] = COLS.filter((c) => shown.includes(c.key)).map((c) => ({
     key: c.key, dataIndex: c.key, title: c.title, width: c.width, sorter: true,
     sortOrder: sort.field === c.key ? (sort.dir === "asc" ? "ascend" : "descend") : null,
+    ...(COL_DIM[c.key] ? {
+      filteredValue: colFilters[COL_DIM[c.key]!]?.length ? colFilters[COL_DIM[c.key]!] : null,
+      filterIcon: (on: boolean) => <FilterOutlined style={{ color: on ? "#e0532b" : undefined }} />,
+      filterDropdown: ({ close }: { close: () => void }) => (
+        <ColumnFilter dim={COL_DIM[c.key]!} query={query} value={colFilters[COL_DIM[c.key]!] ?? []}
+          onApply={(v) => setColFilters((f) => ({ ...f, [COL_DIM[c.key]!]: v }))} close={close} />
+      ),
+    } : {}),
     render: c.render ? (_: unknown, v: Visit) => c.render!(v) : (val: unknown) => (val === null || val === "" ? <span className="text-[#8a96a3]">—</span> : String(val)),
   }));
 
@@ -444,6 +586,17 @@ function Visits({ query }: { query: Record<string, unknown> }) {
           </Dropdown>
         )}
       </div>
+      {activeCols.length > 0 && (
+        <div className="analytics-col-filters mb-3 flex flex-wrap items-center gap-1.5 text-[13px]">
+          <span className="text-[#8a96a3]">Table filters:</span>
+          {activeCols.map(([dim, vals]) => (
+            <Tag key={dim} closable className="m-0 rounded-full px-2.5 py-0.5" onClose={(e) => { e.preventDefault(); setColFilters((f) => ({ ...f, [dim]: [] })); }}>
+              {DIMS[dim]}: <b>{vals.map((v) => label(dim, v)).join(", ")}</b>
+            </Tag>
+          ))}
+          <Button size="small" type="link" onClick={() => setColFilters({})}>Clear</Button>
+        </div>
+      )}
       {selected.length > 0 && (
         <div className="bulk-bar mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-[#e6ecfd] px-4 py-2.5">
           <b>{selected.length} selected</b><span className="flex-1" />
@@ -469,7 +622,7 @@ function Visits({ query }: { query: Record<string, unknown> }) {
           </div>
         ) }}
       />
-      <p className="mb-0 mt-2 text-[12px] text-[#8a96a3]"><PlusOutlined /> Click any row in the cards above to filter by it. Bots are faded when shown.</p>
+      <p className="mb-0 mt-2 text-[12px] text-[#8a96a3]"><PlusOutlined /> Use the <FilterOutlined /> in a column header to filter this table, or click a row in the cards above to filter the whole page. Bots are faded when shown.</p>
     </div>
   );
 }

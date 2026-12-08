@@ -8,8 +8,12 @@ use Symfony\Component\HttpFoundation\IpUtils;
 /**
  * The visitor's real IP address and Cloudflare location.
  * The site runs behind Cloudflare, so the connection comes from a Cloudflare server and the visitor's
- * address is in CF-Connecting-IP. That header is only believed when the request really came from
- * Cloudflare's published ranges; anyone else could make it up.
+ * address is in CF-Connecting-IP. The Cloudflare headers are believed when either
+ *  - the connection comes from Cloudflare's published ranges, or
+ *  - the web server already swapped in the visitor's address (cPanel/LiteSpeed "remote IP" modules do this
+ *    for Cloudflare): the connecting address then equals CF-Connecting-IP and a CF-Ray id is present.
+ * The second case could be faked by someone connecting to the server directly, but only to change the
+ * country of their own visits.
  */
 class ClientIp
 {
@@ -25,8 +29,15 @@ class ClientIp
     public static function viaCloudflare(Request $request): bool
     {
         $peer = (string) $request->server('REMOTE_ADDR');
+        if ($peer === '') {
+            return false;
+        }
+        if (IpUtils::checkIp($peer, self::CLOUDFLARE)) {
+            return true;
+        }
+        $cf = trim((string) $request->header('CF-Connecting-IP'));
 
-        return $peer !== '' && IpUtils::checkIp($peer, self::CLOUDFLARE);
+        return $cf !== '' && $request->header('CF-Ray') && strcasecmp($cf, $peer) === 0;
     }
 
     public static function of(Request $request): ?string

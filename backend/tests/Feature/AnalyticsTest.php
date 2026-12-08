@@ -65,6 +65,16 @@ class AnalyticsTest extends TestCase
         [$direct, $viaCf] = Visit::query()->orderBy('id')->get()->all();
         $this->assertSame([null, '127.0.0.1'], [$direct->country, $direct->ip]);
         $this->assertSame(['MY', 'Kuala Lumpur', '203.0.113.9'], [$viaCf->country, $viaCf->city, $viaCf->ip]);
+
+        // cPanel/LiteSpeed already put the visitor's address in REMOTE_ADDR: believed when it matches CF-Connecting-IP and a CF-Ray is present
+        $this->collect(['e' => 'pageview', 'sid' => 'abcDEF123458'], ['HTTP_CF_CONNECTING_IP' => '198.51.100.7', 'HTTP_CF_IPCOUNTRY' => 'SG', 'HTTP_CF_RAY' => 'a1b2-SIN', 'REMOTE_ADDR' => '198.51.100.7']);
+        $this->collect(['e' => 'pageview', 'sid' => 'abcDEF123459'], ['HTTP_CF_CONNECTING_IP' => '198.51.100.8', 'HTTP_CF_IPCOUNTRY' => 'SG', 'REMOTE_ADDR' => '198.51.100.7']);
+        $this->assertSame(['SG', null], Visit::query()->where('ip', 'like', '198.51.100.%')->orderBy('id')->pluck('country')->all());
+
+        // An earlier visit with no location is filled in when the same address comes back with one
+        Visit::query()->where('id', $direct->id)->update(['ip' => '172.70.9.9']);
+        $this->collect(['e' => 'pageview', 'sid' => 'abcDEF123460'], ['HTTP_CF_CONNECTING_IP' => '172.70.9.9', 'HTTP_CF_IPCOUNTRY' => 'JP', 'REMOTE_ADDR' => '172.64.1.1']);
+        $this->assertSame('JP', $direct->fresh()->country);
     }
 
     public function test_report_filters_breakdowns_and_export(): void
@@ -86,6 +96,14 @@ class AnalyticsTest extends TestCase
         $this->getJson('/api/analytics/report?bots=only')->assertJsonPath('kpis.visitors', 1);
         $this->getJson('/api/analytics/visits?sort=country&dir=asc&bots=include')->assertOk()->assertJsonPath('total', 4);
         $this->getJson('/api/analytics/visits?sort=password')->assertStatus(422);
+
+        // A breakdown card: sort by a metric, search within the dimension, and how many values there are in all
+        $this->getJson('/api/analytics/breakdown?dim=country&sort=tests&limit=10')->assertOk()
+            ->assertJsonPath('data.0.value', 'MY')->assertJsonPath('total', 2);
+        $this->getJson('/api/analytics/breakdown?dim=country&search=S')->assertJsonPath('data.0.value', 'SG')->assertJsonCount(1, 'data');
+        $this->getJson('/api/analytics/breakdown?dim=country&sort=password')->assertStatus(422);
+        // A column filter that can't match anything alongside a page filter returns nothing
+        $this->getJson('/api/analytics/visits?f[country][]=__no_match__')->assertOk()->assertJsonPath('total', 0);
 
         $csv = $this->post('/api/analytics/export', ['kind' => 'visits', 'all' => true, 'bots' => 'include'], ['Accept' => 'application/json'])->assertOk()->streamedContent();
         $this->assertStringContainsString("'=cmd()", $csv);
