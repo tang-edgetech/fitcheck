@@ -5,11 +5,15 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Family;
 use App\Models\ScreenView;
+use App\Support\Monitor;
+use App\Support\Settings;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
-use App\Support\Settings;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Symfony\Component\HttpFoundation\IpUtils;
 
 /** Unauthenticated data for the tester page: active families and their active screen views. */
 class PublicController extends Controller
@@ -68,16 +72,32 @@ class PublicController extends Controller
         $result = ['url' => $url, 'embeddable' => true, 'reason' => null, 'status' => null];
         try {
             for ($hop = 0; $hop < 4; $hop++) {
-                if (! static::isPublicHost((string) parse_url($url, PHP_URL_HOST))) {
+                $host = (string) parse_url($url, PHP_URL_HOST);
+                $ips = static::publicIps($host);
+                $port = static::webPort($url);
+                if (! $ips || ! $port) {
+                    Monitor::flag('security', $ips ? 'blocked_port' : 'blocked_address', 'Frame check refused '.($ips ? 'a non-web port' : 'an address that is not a public website (private, local or unresolvable)'), ['url' => $url, 'host' => $host]);
+
                     return response()->json(['url' => $url, 'embeddable' => null, 'reason' => 'This address isn\'t a public website.', 'status' => null]);
                 }
-                $res = Http::withOptions(['allow_redirects' => false, 'stream' => true, 'verify' => true])
+                // Only the headers matter; stop if the body runs past 2 MB
+                $options = ['allow_redirects' => false, 'verify' => true, 'progress' => function ($total, $done) {
+                    if ($done > 2_000_000) {
+                        throw new \RuntimeException('too large');
+                    }
+                }];
+                if (extension_loaded('curl')) {
+                    // Connect to the address just checked, so a second DNS answer can't point at the server itself
+                    $options['curl'] = [CURLOPT_RESOLVE => [trim($host, '[]').':'.$port.':'.$ips[0]]];
+                }
+                $res = Http::withOptions($options)
                     ->withHeaders(['User-Agent' => 'Mozilla/5.0 (Fitcheck frame check)', 'Accept' => 'text/html'])
                     ->timeout(8)->get($url);
                 $result['status'] = $res->status();
                 $location = $res->header('Location');
                 if ($res->redirect() && $location) {
-                    $url = (string) \GuzzleHttp\Psr7\UriResolver::resolve(new \GuzzleHttp\Psr7\Uri($url), new \GuzzleHttp\Psr7\Uri($location));
+                    $url = (string) UriResolver::resolve(new Uri($url), new Uri($location));
+
                     continue;
                 }
                 $result += static::framingVerdict($res->header('X-Frame-Options'), $res->header('Content-Security-Policy'));
@@ -120,9 +140,12 @@ class PublicController extends Controller
         return [];
     }
 
-    private static function isPublicHost(string $host): bool
+    /** Ports websites use; anything else (mail, SSH, databases, control panels…) is refused. Returns the port, or null. */
+    public static function webPort(string $url): ?int
     {
-        return static::publicIps($host) !== [];
+        $port = (int) (parse_url($url, PHP_URL_PORT) ?: (str_starts_with(strtolower($url), 'https:') ? 443 : 80));
+
+        return in_array($port, [80, 443, 3000, 5000, 8000, 8008, 8080, 8081, 8443, 8888], true) ? $port : null;
     }
 
     /**
@@ -140,7 +163,9 @@ class PublicController extends Controller
             array_column(@dns_get_record($host, DNS_AAAA) ?: [], 'ipv6'),
         );
         foreach ($ips as $ip) {
-            if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+            // Global addresses only: also refuses shared/carrier (100.64/10), and IPv6 forms that wrap an IPv4 address
+            if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE | FILTER_FLAG_GLOBAL_RANGE)
+                || IpUtils::checkIp($ip, ['64:ff9b::/96', '64:ff9b:1::/48', '2002::/16', '::ffff:0:0/96'])) {
                 return [];
             }
         }

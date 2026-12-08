@@ -16,7 +16,11 @@ use Illuminate\Support\Facades\Route;
 Route::get('public/screen-views', [PublicController::class, 'screenViews'])->middleware('throttle:120,1')->name('public.screen-views');
 Route::get('public/frame-check', [PublicController::class, 'frameCheck'])->middleware('throttle:30,1')->name('public.frame-check');
 // Device view: the page as a phone/tablet/computer/TV gets it (one request per device frame and per link clicked)
-Route::get('public/view', [\App\Http\Controllers\Api\DeviceViewController::class, 'show'])->middleware('throttle:600,1')->name('public.view');
+Route::get('public/view', [\App\Http\Controllers\Api\DeviceViewController::class, 'show'])->middleware('throttle:300,1')->name('public.view');
+// Analytics: the tester reports page views and tester runs (no cookies, no sign-in)
+Route::post('public/collect', \App\Http\Controllers\Api\CollectController::class)->middleware('throttle:60,1')
+    // No session: a beacon would otherwise start (and store) a new sign-in session on every page view
+    ->withoutMiddleware(\Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class)->name('public.collect');
 
 // Sign-in (these write their own audit rows)
 Route::prefix('auth')->middleware('audit.skip')->group(function () {
@@ -62,6 +66,14 @@ Route::middleware(['auth:sanctum', 'session.policy', 'audit', 'throttle:240,1'])
         Route::get('audit-logs/verify', [AuditLogController::class, 'verify'])->middleware('can:audit.view')->name('audit.verify');
         Route::get('audit-logs/{auditLog}', [AuditLogController::class, 'show'])->middleware('can:audit.view')->name('audit.show');
         Route::post('audit-logs/export', [AuditLogController::class, 'export'])->middleware('can:audit.export')->name('audit.export');
+
+        Route::middleware('can:analytics.view')->group(function () {
+            Route::get('analytics/report', [\App\Http\Controllers\Api\AnalyticsController::class, 'report'])->name('analytics.report');
+            Route::get('analytics/breakdown', [\App\Http\Controllers\Api\AnalyticsController::class, 'breakdownIndex'])->name('analytics.breakdown');
+            Route::get('analytics/visits', [\App\Http\Controllers\Api\AnalyticsController::class, 'visits'])->name('analytics.visits');
+            Route::get('analytics/values', [\App\Http\Controllers\Api\AnalyticsController::class, 'values'])->name('analytics.values');
+            Route::post('analytics/export', [\App\Http\Controllers\Api\AnalyticsController::class, 'export'])->middleware('can:analytics.export')->name('analytics.export');
+        });
 
         Route::middleware('can:systemlogs.view')->group(function () {
             Route::get('system-logs', [SystemLogController::class, 'index'])->name('systemlogs.index');

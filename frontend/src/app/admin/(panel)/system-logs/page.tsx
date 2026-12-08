@@ -17,7 +17,7 @@ const COLOR: Record<string, string> = { emergency: "magenta", alert: "magenta", 
 const FAILED = ["emergency", "alert", "critical", "error"];
 const REMARKS = ["Fixed", "Known issue", "Ignored: not a bug", "Investigating"];
 
-type Filters = { q?: string; level?: string[]; remarked?: string; from?: string; to?: string };
+type Filters = { q?: string; level?: string[]; remarked?: string; from?: string; to?: string; category?: string; local?: string };
 interface Resp { data: SystemLog[]; total: number; counts: Record<string, number>; open_failed: number }
 
 export default function SystemLogPage() {
@@ -97,6 +97,15 @@ export default function SystemLogPage() {
       <div className="filter-bar mb-3 flex flex-wrap gap-2">
         <Input.Search allowClear placeholder="Search message, URL or remark" className="filter-bar-search w-72" onSearch={(q) => setF({ q })} />
         <Select mode="multiple" allowClear placeholder="Level" className="filter-bar-level min-w-48" options={LEVELS.map((l) => ({ value: l, label: l }))} onChange={(level) => setF({ level })} />
+        <Select allowClear placeholder="Category" className="filter-bar-category w-52" onChange={(category) => setF({ category })} options={[
+          { value: "security", label: "Security (abnormal activity)" },
+          { value: "collect", label: "Data collection (analytics)" },
+          { value: "device-view", label: "Device view" },
+        ]} />
+        <Select allowClear placeholder="Local tests" className="filter-bar-local w-44" onChange={(local) => setF({ local })} options={[
+          { value: "hide", label: "Hide local tests" },
+          { value: "only", label: "Only local tests" },
+        ]} />
         <Select allowClear placeholder="Remark" className="filter-bar-remark w-52" onChange={(remarked) => setF({ remarked })} options={[
           { value: "open", label: `Failed, no remark yet (${openFailed})` },
           { value: "done", label: "Has a remark" },

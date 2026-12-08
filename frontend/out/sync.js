@@ -13,9 +13,11 @@
   var emulateTouch = false; // a real touchscreen already sends touches
   if (window.parent === window || window.__fitcheckSync) return;
   window.__fitcheckSync = true;
-  // Messages go to whichever Fitcheck shows the page; they carry scroll positions, the element acted on,
-  // and field values (never password fields)
-  function post(m) { m.url = here(); try { window.parent.postMessage(m, "*"); } catch (e) {} }
+  // Only the Fitcheck this script was loaded from may receive or send messages: they carry scroll positions,
+  // the element acted on and field values (never password fields), so another site framing this page gets nothing
+  var FITCHECK = "https://fitcheck.smartsitecp.com";
+  try { if (document.currentScript && document.currentScript.src) FITCHECK = new URL(document.currentScript.src).origin; } catch (e) {}
+  function post(m) { m.url = here(); try { window.parent.postMessage(m, FITCHECK); } catch (e) {} }
 
   /* ---- Page scroll ---- */
   var quietUntil = 0, queued = false;
@@ -243,7 +245,7 @@
   window.addEventListener("hashchange", urlChanged);
 
   window.addEventListener("message", function (e) {
-    if (e.source !== window.parent) return;
+    if (e.source !== window.parent || e.origin !== FITCHECK) return;
     var d = e.data;
     if (!d || typeof d !== "object") return;
     if (d.fitcheck === "actAt") return replay(d);

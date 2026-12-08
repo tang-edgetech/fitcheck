@@ -7,6 +7,7 @@ import { App, Avatar, Button, Dropdown, Layout, Menu, Spin, Tag } from "antd";
 import {
   AppstoreOutlined, AuditOutlined, DashboardOutlined, DownOutlined, ExportOutlined, FileSearchOutlined, LogoutOutlined,
   MenuOutlined, MobileOutlined, QuestionCircleOutlined, SettingOutlined, TeamOutlined, UserOutlined,
+  LineChartOutlined,
 } from "@ant-design/icons";
 import { AUTH_EVENT } from "@/lib/api";
 import { pendingSetup, useAdmin } from "./AdminProvider";
@@ -15,6 +16,7 @@ import HelpButton, { HANDBOOK_URL } from "./HelpButton";
 
 const NAV = [
   { key: "/admin", label: "Dashboard", icon: <DashboardOutlined />, perm: "dashboard.view" },
+  { key: "/admin/analytics", label: "Analytics", icon: <LineChartOutlined />, perm: "analytics.view" },
   { key: "/admin/screen-views", label: "Screen views", icon: <MobileOutlined />, perm: "screenviews.manage" },
   { key: "/admin/families", label: "Menu groups", icon: <AppstoreOutlined />, perm: "families.manage" },
   { key: "/admin/users", label: "Users", icon: <TeamOutlined />, perm: "users.manage" },

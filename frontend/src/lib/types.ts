@@ -33,3 +33,13 @@ export interface SystemLog {
   remark: string | null; remark_by: number | null; remark_at: string | null; remark_username: string | null;
 }
 export interface Paged<T> { data: T[]; total: number; page: number; per_page: number }
+
+/** A public-site page view or tester run (Admin > Analytics). */
+export interface Visit {
+  id: number; created_at: string; event: "pageview" | "test"; ip: string | null; country: string | null; region: string | null; city: string | null;
+  device_type: string; browser: string | null; browser_version: string | null; os: string | null; os_version: string | null;
+  screen: string | null; viewport: string | null; language: string | null; site_host: string | null; path: string | null;
+  referrer_host: string | null; referrer: string | null; utm_source: string | null; utm_medium: string | null; utm_campaign: string | null;
+  tested_host: string | null; tested_group: string | null; tested_view: string | null; tested_size: string | null;
+  visitor_id: string; session_id: string; is_bot: boolean; user_agent: string | null;
+}

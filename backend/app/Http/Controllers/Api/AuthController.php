@@ -5,13 +5,13 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Support\Audit;
+use App\Support\Monitor;
 use App\Support\Settings;
 use App\Support\TwoFactor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 
 class AuthController extends Controller
@@ -28,19 +28,29 @@ class AuthController extends Controller
         $max = (int) Settings::get('security.max_login_attempts', 5);
         $lockMinutes = (int) Settings::get('security.lockout_minutes', 15);
 
-        if (RateLimiter::tooManyAttempts($key, $max)) {
-            $wait = (int) ceil(RateLimiter::availableIn($key) / 60);
+        // Also per account from any address, so rotating IPs doesn't give unlimited guesses (4x the per-IP limit)
+        $accountKey = 'login-account:'.mb_strtolower($login);
+        $lockedKey = RateLimiter::tooManyAttempts($key, $max) ? $key : (RateLimiter::tooManyAttempts($accountKey, $max * 4) ? $accountKey : null);
+        if ($lockedKey) {
+            $wait = (int) ceil(RateLimiter::availableIn($lockedKey) / 60);
             Audit::failed('auth.login', [], ['username' => $login, 'reason' => 'locked out'], null, 429);
+            Monitor::flag('security', 'login_while_locked', 'Sign-in tried while locked out ('.($lockedKey === $key ? 'this address' : 'this account, from any address').')', ['login' => $login, 'minutes_left' => $wait]);
 
             return response()->json(['message' => "Too many failed attempts. Try again in {$wait} minute".($wait === 1 ? '' : 's').'.'], 429);
         }
 
         $user = User::query()->where('username', $login)->orWhere('email', $login)->first();
 
-        if (! $user || ! Hash::check($data['password'], $user->password)) {
+        // Hash even when there's no such account, so the answer takes as long either way (no username probing by timing)
+        $passwordOk = $user ? Hash::check($data['password'], $user->password) : (Hash::make($data['password']) && false);
+        if (! $user || ! $passwordOk) {
             RateLimiter::hit($key, $lockMinutes * 60);
+            RateLimiter::hit($accountKey, $lockMinutes * 60);
             if (RateLimiter::tooManyAttempts($key, $max)) {
-                Log::warning('Sign-in locked after repeated failures', ['login' => $login, 'ip' => $request->ip()]);
+                Monitor::flag('security', 'login_locked', 'Sign-in locked for this address after '.$max.' wrong passwords', ['login' => $login, 'account_exists' => (bool) $user]);
+            }
+            if (RateLimiter::tooManyAttempts($accountKey, $max * 4)) {
+                Monitor::flag('security', 'account_locked', 'Sign-in locked for account "'.$login.'" after '.($max * 4).' wrong passwords from any address (possible password guessing)', ['login' => $login, 'account_exists' => (bool) $user], 'warning', $accountKey);
             }
             Audit::failed('auth.login', $user ? ['type' => 'user', 'id' => $user->id, 'label' => $user->username] : [], ['username' => $login, 'reason' => 'wrong credentials'], $user, 422);
 
@@ -54,6 +64,7 @@ class AuthController extends Controller
         }
 
         RateLimiter::clear($key);
+        RateLimiter::clear($accountKey);
 
         if ($user->hasTwoFactor()) {
             $request->session()->put('2fa.user_id', $user->id);
@@ -81,6 +92,14 @@ class AuthController extends Controller
         }
         $user = User::query()->findOrFail($id);
         $key = '2fa:'.$user->id;
+        // 10 wrong codes in an hour ends the sign-in and blocks codes for an hour (6-digit codes can't be worked through slowly)
+        $longKey = '2fa-hour:'.$user->id;
+        if (RateLimiter::tooManyAttempts($longKey, 10)) {
+            $request->session()->forget(['2fa.user_id', '2fa.expires']);
+            Audit::failed('auth.two_factor', ['type' => 'user', 'id' => $user->id, 'label' => $user->username], ['reason' => 'too many codes'], $user, 429);
+
+            return response()->json(['message' => 'Too many wrong codes. Two-factor sign-in for this account is paused for an hour.'], 429);
+        }
         if (RateLimiter::tooManyAttempts($key, 5)) {
             Audit::failed('auth.two_factor', ['type' => 'user', 'id' => $user->id, 'label' => $user->username], ['reason' => 'too many codes'], $user, 429);
 
@@ -98,12 +117,17 @@ class AuthController extends Controller
 
         if (! $ok) {
             RateLimiter::hit($key, 60);
+            RateLimiter::hit($longKey, 3600);
+            if (RateLimiter::tooManyAttempts($longKey, 10)) {
+                Monitor::flag('security', 'two_factor_paused', 'Two-factor sign-in paused for an hour after repeated wrong codes', ['account' => $user->username], 'warning', 'two-factor:'.$user->id);
+            }
             Audit::failed('auth.two_factor', ['type' => 'user', 'id' => $user->id, 'label' => $user->username], ['method' => $method], $user, 422);
 
             return response()->json(['message' => 'That code is not valid. Check your authenticator app and try again.'], 422);
         }
 
         RateLimiter::clear($key);
+        RateLimiter::clear($longKey);
         $request->session()->forget(['2fa.user_id', '2fa.expires']);
 
         return $this->complete($request, $user, $method);

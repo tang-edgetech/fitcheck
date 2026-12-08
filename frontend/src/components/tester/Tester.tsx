@@ -7,6 +7,7 @@ import { AppstoreOutlined, CheckOutlined, CloseOutlined, ColumnWidthOutlined, Do
 import DeviceFrame, { fitScale, hostOf } from "./DeviceFrame";
 import type { Device, PublicFamily } from "@/lib/types";
 import { API_BASE } from "@/lib/api";
+import { track } from "@/lib/track";
 
 type SizeMode = "true" | "fill";
 type View = "scroll" | "grid";
@@ -47,6 +48,9 @@ const theme = {
   token: { colorPrimary: "#e0532b", colorText: "#2a1d17", colorTextSecondary: "#7a6a60", colorBorder: "#f0dfd3", borderRadius: 12, fontFamily: "var(--font-dm-sans), system-ui, sans-serif" },
   components: { Segmented: { itemSelectedBg: "#fde6dc", itemSelectedColor: "#e0532b", trackBg: "#fff" } },
 };
+
+/** One page view per page load (React runs effects twice in development) */
+let pageviewSent = false;
 
 /** A group with more devices than this shows the first (newest) ones until more are ticked */
 const SHOW_FIRST = 12;
@@ -264,6 +268,17 @@ function TesterInner() {
     return families.find((f) => f.id === group) ?? families.find((f) => f.is_default) ?? families[0];
   }, [families, group]);
   const allDevices = useMemo(() => active?.devices ?? [], [active]);
+
+  /* Analytics: a page view on load, and a "test" when a website is loaded or the device group changes */
+  useEffect(() => { if (!pageviewSent) { pageviewSent = true; track({ e: "pageview" }); } }, []);
+  const layoutNow = useRef({ view, size });
+  useEffect(() => { layoutNow.current = { view, size }; }, [view, size]);
+  const groupName = active?.name;
+  useEffect(() => {
+    if (!url || !groupName) return;
+    const t = setTimeout(() => track({ e: "test", t: url, g: groupName, ...layoutNow.current }), 1500);
+    return () => clearTimeout(t);
+  }, [url, groupName]);
   // Big groups (a brand with 90 models) would load every site that many times at once: show the newest ones, tick more in the menu
   const devices = useMemo(() => (only ? allDevices.filter((d) => only.includes(d.id)) : allDevices.slice(0, SHOW_FIRST)), [allDevices, only]);
   const partial = devices.length < allDevices.length;

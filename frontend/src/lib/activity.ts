@@ -103,6 +103,7 @@ const PHRASES: Record<string, Phrase> = {
     done: (t, m) => `imported ${t || "devices and menu groups"}${m?.mode === "replace" ? " (matching the file exactly)" : ""}`,
     tried: () => "import devices and menu groups",
   },
+  "analytics.export": { label: "Exported analytics", done: (t, m) => `exported ${t || "analytics"} as CSV${m?.kind === "breakdown" ? " (a breakdown)" : ""}`, tried: () => "export analytics" },
   "systemlogs.export": {
     label: "Exported the system log",
     done: (t, m) => `exported ${t || "rows"} of the system log${m?.format ? ` as ${str(m.format).toUpperCase()}` : ""}`,

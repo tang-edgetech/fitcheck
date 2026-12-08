@@ -81,6 +81,7 @@ class UserController extends Controller
     public function resetPassword(Request $request, User $user): JsonResponse
     {
         $this->guardTarget($request, $user);
+        $this->guardPeerAdmin($request, $user);
         // generate: a random temporary password is shown once. manual: the operator types one (Developers only).
         $data = $request->validate([
             'mode' => ['sometimes', Rule::in(['generate', 'manual'])],
@@ -104,6 +105,7 @@ class UserController extends Controller
     public function resetTwoFactor(Request $request, User $user): JsonResponse
     {
         $this->guardTarget($request, $user);
+        $this->guardPeerAdmin($request, $user);
         $user->forceFill(['two_factor_secret' => null, 'two_factor_recovery_codes' => null, 'two_factor_confirmed_at' => null])->save();
         $this->audit($request, 'users.reset_two_factor', $user, null, null);
 
@@ -127,6 +129,13 @@ class UserController extends Controller
     private function guardTarget(Request $request, User $target): void
     {
         abort_if($target->isDeveloper() && ! $request->user()->isDeveloper(), 403, 'Only a Developer can change a Developer account.');
+    }
+
+    /** Resetting another Admin's password or two-factor would let one Admin sign in as another: Developers only */
+    private function guardPeerAdmin(Request $request, User $target): void
+    {
+        abort_if(! $request->user()->isDeveloper() && ! $target->is($request->user()) && $target->role === 'admin', 403,
+            'Only a Developer can reset another Admin\'s password or two-factor sign-in.');
     }
 
     private function guardRole(Request $request, string $role): void

@@ -158,6 +158,9 @@ return [
 
     'domain' => env('SESSION_DOMAIN'),
 
+    /* Domain for the XSRF-TOKEN cookie only (see AppHttpMiddlewarePreventRequestForgery). Empty: same as above. */
+    'xsrf_domain' => env('XSRF_COOKIE_DOMAIN'),
+
     /*
     |--------------------------------------------------------------------------
     | HTTPS Only Cookies

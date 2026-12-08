@@ -25,6 +25,12 @@ class DatabaseSeeder extends Seeder
 
     private function accounts(): void
     {
+        // On the live server the well-known example password would let anyone claim an unused seeded account
+        if (app()->isProduction() && in_array((string) config('fitcheck.default_password'), ['', 'Admin@1234'], true)) {
+            $this->command?->warn('Skipped creating accounts: set DEFAULT_ADMIN_PASSWORD in .env to a private value first.');
+
+            return;
+        }
         foreach (config('fitcheck.seed_accounts') as $a) {
             $user = User::query()->firstOrNew(['username' => $a['username']]);
             if (! $user->exists) {

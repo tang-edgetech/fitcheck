@@ -60,7 +60,9 @@ ErrorDocument 404 /404.html
     Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
     # This site may frame other sites (that's the tester); other sites may not frame this one
     Header always set X-Frame-Options "SAMEORIGIN"
-    Header always set Content-Security-Policy "frame-ancestors 'self'"
+    Header always set Content-Security-Policy "frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
+    # Browsers remember to use HTTPS for this host only (not the other subdomains on the server)
+    Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTPS} == 'on' || %{HTTP:X-Forwarded-Proto} == 'https'"
     <FilesMatch "\\.html$">
         Header set Cache-Control "no-cache"
     </FilesMatch>

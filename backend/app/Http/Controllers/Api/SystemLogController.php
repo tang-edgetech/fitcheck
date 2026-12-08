@@ -100,6 +100,15 @@ class SystemLogController extends Controller
         if ($s = trim((string) $request->input('q'))) {
             $q->where(fn ($w) => $w->where('message', 'like', "%{$s}%")->orWhere('url', 'like', "%{$s}%")->orWhere('remark', 'like', "%{$s}%"));
         }
+        // Entries written by Monitor (app/Support) start with a tag, e.g. "[security]", and end with " (local test)" when from localhost
+        if (in_array($c = $request->input('category'), ['security', 'collect', 'device-view'], true)) {
+            $q->where('message', 'like', '['.$c.']%');
+        }
+        if (($l = $request->input('local')) === 'hide') {
+            $q->where('message', 'not like', '% (local test)');
+        } elseif ($l === 'only') {
+            $q->where('message', 'like', '% (local test)');
+        }
         // "open": failed entries nobody has remarked on yet; "done": entries with a remark
         if (($r = $request->input('remarked')) === 'open') {
             $q->whereIn('level', self::FAILED)->whereNull('remark');

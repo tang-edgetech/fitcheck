@@ -136,8 +136,8 @@ class DeviceDataController extends Controller
             'groups.*.is_active' => ['sometimes', 'boolean'],
             'groups.*.is_default' => ['sometimes', 'boolean'],
             'groups.*.sort_order' => ['sometimes', 'integer', 'between:0,100000'],
-            'groups.*.devices' => ['present', 'array'],
-            'groups.*.devices.*' => ['string'],
+            'groups.*.devices' => ['present', 'array', 'max:5000'],
+            'groups.*.devices.*' => ['string', 'max:100'],
         ], [], ['devices.*.slug' => 'device slug', 'groups.*.slug' => 'group slug']);
         $v->after(function ($v) use ($json) {
             $slugs = collect($json['devices'] ?? [])->pluck('slug')->flip();

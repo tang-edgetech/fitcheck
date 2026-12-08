@@ -38,12 +38,16 @@ return [
             'audit.view',
             'audit.export',
             'settings.manage',
+            'analytics.view',
+            'analytics.export',
         ],
     ],
 
     'all_permissions' => [
         'dashboard.view', 'screenviews.manage', 'families.manage', 'users.manage',
         'audit.view', 'audit.export', 'systemlogs.view', 'settings.manage',
+        // Public-site analytics (the visitors' IPs are in it, so it has its own permission)
+        'analytics.view', 'analytics.export',
         // Usernames are sign-in names, so only Developers may change them (their own or anyone's)
         'users.change_username',
         // Typing a password for someone else (Admins can only generate a temporary one)

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\Monitor;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
 use Illuminate\Http\Request;
@@ -39,6 +40,9 @@ class DeviceViewController extends Controller
 
     private const MAX_BYTES = 6 * 1024 * 1024;
 
+    /** Pages larger than this are shown but not kept in the cache */
+    private const CACHE_MAX_BYTES = 512 * 1024;
+
     public function show(Request $request): Response
     {
         $data = $request->validate([
@@ -48,22 +52,27 @@ class DeviceViewController extends Controller
         ]);
         $url = $data['url'];
 
-        // Only inside a frame: opened as a normal page it just goes to the real site
-        $dest = $request->header('Sec-Fetch-Dest');
-        if ($dest !== null && $dest !== 'iframe') {
-            return redirect()->away($url);
+        // Only inside the tester's frames. Opened as a normal page it shows a link to the real site instead of
+        // jumping there, so this address can't be used to disguise links to other sites.
+        $inFrame = $request->header('Sec-Fetch-Dest') === 'iframe';
+        if (! $inFrame) {
+            return $this->send($this->leavePage($url), 200, 'utf-8');
         }
 
-        $key = 'deviceview:'.sha1($url.'|'.$data['ua'].'|'.($data['r'] ?? 0).'|'.$request->header('Accept-Language'));
-        $page = Cache::store('file')->get($key);
+        // Cache first loads only (a reload asks again), small pages only, keyed by the main language only:
+        // every value in the key is a new cache file, and nobody should be able to fill the disk with them.
+        $lang = strtolower(substr((string) preg_replace('/[^A-Za-z]/', '', (string) $request->header('Accept-Language', 'en')), 0, 2)) ?: 'en';
+        $cacheable = (int) ($data['r'] ?? 0) === 0;
+        $key = 'deviceview:'.sha1($url.'|'.$data['ua'].'|'.$lang);
+        $page = $cacheable ? Cache::store('file')->get($key) : null;
         if (! $page) {
             $page = $this->fetch($url, self::AGENTS[$data['ua']][0], (string) $request->header('Accept-Language', 'en'));
-            if (isset($page['html'])) {
+            if ($cacheable && isset($page['html']) && strlen($page['html']) <= self::CACHE_MAX_BYTES) {
                 Cache::store('file')->put($key, $page, 60);
             }
         }
         if (isset($page['redirect'])) {
-            return redirect()->away($page['redirect']);
+            return redirect()->away($page['redirect']); // a PDF or image inside the frame: let the browser show it
         }
         if (isset($page['error'])) {
             return $this->send($this->errorPage($url, $page['error']), 502, 'utf-8');
@@ -82,10 +91,23 @@ class DeviceViewController extends Controller
                 $host = (string) parse_url($url, PHP_URL_HOST);
                 $ips = PublicController::publicIps($host);
                 if (! $ips) {
+                    Monitor::flag('security', 'blocked_address', 'Device view refused an address that is not a public website (private, local or unresolvable)', ['url' => $url, 'host' => $host]);
+
                     return ['error' => "This address isn't a public website."];
                 }
-                $port = parse_url($url, PHP_URL_PORT) ?: (str_starts_with($url, 'https:') ? 443 : 80);
+                $port = PublicController::webPort($url);
+                if (! $port) {
+                    Monitor::flag('security', 'blocked_port', 'Device view refused a non-web port', ['url' => $url]);
+
+                    return ['error' => "This address isn't a public website."];
+                }
                 $options = ['allow_redirects' => false, 'verify' => true,
+                    // Stop mid-download once the page passes the limit (sites don't always send Content-Length)
+                    'progress' => function ($total, $done) {
+                        if ($done > self::MAX_BYTES) {
+                            throw new \RuntimeException('too large');
+                        }
+                    },
                     // Stop before downloading something large or that isn't a page
                     'on_headers' => function ($r) {
                         if ((int) $r->getHeaderLine('Content-Length') > self::MAX_BYTES) {
@@ -106,6 +128,8 @@ class DeviceViewController extends Controller
                 if ($res->redirect() && $location) {
                     $url = (string) UriResolver::resolve(new Uri($url), new Uri($location));
                     if (! preg_match('#^https?://#i', $url)) {
+                        Monitor::flag('device-view', 'bad_redirect', 'A site redirected device view to a non-web address', ['to' => mb_substr($url, 0, 300)], 'notice');
+
                         return ['error' => 'The site redirected to an address Fitcheck can\'t open.'];
                     }
 
@@ -117,7 +141,13 @@ class DeviceViewController extends Controller
                     return ['redirect' => $url]; // a PDF, image, …: the browser shows it directly
                 }
 
-                $html = $res->body();
+                // Read at most MAX_BYTES, even when the site doesn't say how big the page is
+                $stream = $res->toPsrResponse()->getBody();
+                $html = '';
+                while (! $stream->eof() && strlen($html) <= self::MAX_BYTES) {
+                    $html .= $stream->read(65536);
+                }
+                $stream->close();
                 if (strlen($html) > self::MAX_BYTES) {
                     return ['error' => 'The page is too large to show in device view.'];
                 }
@@ -128,6 +158,9 @@ class DeviceViewController extends Controller
             return ['error' => 'The site redirected too many times.'];
         } catch (\Throwable $e) {
             logger()->info('Device view: '.$url.': '.$e->getMessage());
+            if (str_contains($e->getMessage(), 'too large')) {
+                return ['error' => 'The page is too large to show in device view.'];
+            }
 
             return ['error' => "The site didn't answer."];
         }
@@ -159,6 +192,8 @@ class DeviceViewController extends Controller
         [$agent, $platform, $touch, $vendor, $uaData] = self::AGENTS[$ua];
         $config = json_encode([
             'url' => $pageUrl, 'view' => $viewUrl, 'key' => $ua,
+            // The tester's own address: the only window messages go to and come from
+            'parent' => ($fe = parse_url((string) config('fitcheck.frontend_url'))) && isset($fe['scheme'], $fe['host']) ? $fe['scheme'].'://'.$fe['host'].(isset($fe['port']) ? ':'.$fe['port'] : '') : '',
             'ua' => $agent, 'platform' => $platform, 'touch' => $touch, 'vendor' => $vendor, 'uaData' => $uaData,
         ], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP);
         $head = '<base href="'.htmlspecialchars($base, ENT_QUOTES).'"><script>'.str_replace('__CONFIG__', $config, self::HELPER).'</script>';
@@ -184,6 +219,18 @@ class DeviceViewController extends Controller
             ->header('Content-Security-Policy', "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals; frame-ancestors 'self' ".$site)
             ->header('Cache-Control', 'no-store')
             ->header('X-Robots-Tag', 'noindex, nofollow');
+    }
+
+    /** Opened outside the tester: say where the link goes and let the visitor decide */
+    private function leavePage(string $url): string
+    {
+        $u = htmlspecialchars($url, ENT_QUOTES);
+
+        return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Leaving Fitcheck</title>'
+            .'<body style="font:15px/1.5 system-ui,sans-serif;color:#2a1d17;background:#fff8f3;margin:0;display:grid;place-items:center;min-height:100vh;text-align:center;padding:24px;box-sizing:border-box">'
+            .'<div><b>This link leads away from Fitcheck to:</b><br>'
+            .'<a href="'.$u.'" rel="noopener noreferrer" style="color:#e0532b;word-break:break-all">'.$u.'</a><br>'
+            .'<small style="color:#7a6a60">Only continue if you trust this site.</small></div></body>';
     }
 
     private function errorPage(string $url, string $reason): string
@@ -284,7 +331,7 @@ class DeviceViewController extends Controller
   window.__fitcheckSync = true;
   // Messages go to whichever Fitcheck shows the page; they carry scroll positions, the element acted on,
   // and field values (never password fields)
-  function post(m) { m.url = here(); try { window.parent.postMessage(m, "*"); } catch (e) {} }
+  function post(m) { m.url = here(); try { window.parent.postMessage(m, C.parent || "*"); } catch (e) {} }
 
   /* ---- Page scroll ---- */
   var quietUntil = 0, queued = false;
@@ -512,7 +559,7 @@ class DeviceViewController extends Controller
   window.addEventListener("hashchange", urlChanged);
 
   window.addEventListener("message", function (e) {
-    if (e.source !== window.parent) return;
+    if (e.source !== window.parent || (C.parent && e.origin !== C.parent)) return;
     var d = e.data;
     if (!d || typeof d !== "object") return;
     if (d.fitcheck === "actAt") return replay(d);
